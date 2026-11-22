@@ -2682,9 +2682,9 @@ function RecordDetails({
       [
         "Call status",
         item.is_in_call === true
-          ? "In call · both participants recently active"
+          ? "In call · both participants active within 5 minutes"
           : item.call_status_unconfirmed === true
-            ? "Database records a connected call, but live status is unconfirmed"
+            ? "Call status not verified"
             : item.incoming_call === true
               ? "Incoming call"
               : "Not in a call",
@@ -2731,7 +2731,7 @@ function RecordDetails({
     if (item.call_status_unconfirmed === true) {
       rows.push([
         "Call record",
-        "The database still has a connected call, but one or both participants have not sent a recent presence heartbeat.",
+        "The database has a connected call row, but at least one participant has not sent a heartbeat in the last 5 minutes. The portal cannot confirm whether it is still live.",
       ]);
       rows.push([
         "Caller last active",
@@ -2797,9 +2797,9 @@ function RecordDetails({
       [
         "Call status",
         item.is_in_call === true
-          ? "In call · both participants recently active"
+          ? "In call · both participants active within 5 minutes"
           : item.call_status_unconfirmed === true
-            ? "Database records a connected call, but live status is unconfirmed"
+            ? "Call status not verified"
             : "Not in a call",
       ],
       [
@@ -2824,7 +2824,7 @@ function RecordDetails({
     if (item.call_status_unconfirmed === true) {
       rows.push([
         "Call record",
-        "Database still says connected, but one or both participants have not sent a recent presence heartbeat.",
+        "The database has a connected call row, but at least one participant has not sent a heartbeat in the last 5 minutes. The portal cannot confirm whether it is still live.",
       ]);
       rows.push([
         "Other participant last active",
@@ -3995,7 +3995,7 @@ function LiveWorkspace({
                 : section === "Call history"
                   ? "User charges and Host earnings are summed from their billing ledgers. Load older calls to browse, search, or filter prior records."
                 : section === "Users" || section === "Hosts"
-                  ? "Online reflects the host's Go online setting or a member's recent presence. In call requires recent presence from both participants; stale connected sessions are marked Call unconfirmed."
+                  ? "Host availability reflects the Go online setting. A call is shown as live only when both participants have sent a heartbeat within 5 minutes; otherwise its connected record is marked not verified."
                   : "Protected records from Supabase."}
             </p>
           </div>
@@ -4081,7 +4081,7 @@ function LiveWorkspace({
               <option value="online">Online now</option>
               <option value="offline">Offline</option>
               <option value="in-call">In a call</option>
-              <option value="call-unconfirmed">Call unconfirmed</option>
+              <option value="call-unconfirmed">Call status not verified</option>
             </select>
           )}
           {(section === "Payouts" || section === "Call history") && (
@@ -4216,7 +4216,7 @@ function LiveWorkspace({
                           {item.is_in_call === true
                             ? "In call"
                             : item.call_status_unconfirmed === true
-                              ? "Call unconfirmed"
+                              ? "Status not verified"
                               : "Incoming call"}
                         </span>
                       )}
