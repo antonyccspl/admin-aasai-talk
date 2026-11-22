@@ -39,6 +39,7 @@ import "./host-actions.css";
 type Section =
   | "Overview"
   | "Performance"
+  | "Call history"
   | "Hosts"
   | "Payouts"
   | "Payments"
@@ -73,6 +74,7 @@ const STANDARD_COINS_PER_RUPEE = 1.5;
 const navigation: { name: Section; icon: string; count?: string }[] = [
   { name: "Overview", icon: "▦" },
   { name: "Performance", icon: "▥" },
+  { name: "Call history", icon: "◴" },
   { name: "Hosts", icon: "♙" },
   { name: "Payouts", icon: "₹" },
   { name: "Payments", icon: "◫" },
@@ -88,6 +90,7 @@ const rolePages: Record<AdminInfo["role"], Section[]> = {
   super_admin: [
     "Overview",
     "Performance",
+    "Call history",
     "Hosts",
     "Payouts",
     "Payments",
@@ -99,7 +102,7 @@ const rolePages: Record<AdminInfo["role"], Section[]> = {
     "Admin access",
     "Audit log",
   ],
-  finance_admin: ["Overview", "Payouts", "Payments", "Coin packs"],
+  finance_admin: ["Overview", "Call history", "Payouts", "Payments", "Coin packs"],
   moderator: ["Overview", "Hosts", "Users", "Reports", "Support"],
   support: ["Overview", "Users", "Account deletions", "Support"],
 };
@@ -375,6 +378,7 @@ function App() {
           <SpecialOffers key={section} session={session} />
         ) : [
             "Hosts",
+            "Call history",
             "Payouts",
             "Payments",
             "Users",
@@ -2171,8 +2175,11 @@ function PerformanceReports({ session }: { session: Session }) {
         payments.map((item) => (
           <article key={String(item.id)}>
             <div>
-              <strong>{String(item.phone || "Unknown user")}</strong>
-              <small>{formatDateTime(String(item.created_at || ""))}</small>
+              <strong>{name(item)}</strong>
+              <small>
+                {String(item.phone || "No phone recorded")} ·{" "}
+                {formatDateTime(String(item.created_at || ""))}
+              </small>
             </div>
             <b>{Number(item.coins || 0)} coins</b>
             <b>₹{Number(item.amount_paise || 0) / 100}</b>
@@ -2373,6 +2380,7 @@ function Metric({
   );
 }
 type LiveSection =
+  | "Call history"
   | "Hosts"
   | "Payouts"
   | "Payments"
@@ -2383,6 +2391,7 @@ type LiveSection =
   | "Coin packs"
   | "Audit log";
 const listActions: Record<LiveSection, string> = {
+  "Call history": "list_call_history",
   Hosts: "list_hosts",
   Payouts: "list_payouts",
   Payments: "list_payments",
@@ -2530,6 +2539,7 @@ function RecordDetails({
 }) {
   if (
     ![
+      "Call history",
       "Hosts",
       "Payouts",
       "Payments",
@@ -2576,6 +2586,44 @@ function RecordDetails({
           ],
           ["Date & time", formatDateTime(String(item.created_at || ""))],
         ]
+      : section === "Call history"
+        ? [
+            ["Caller", item.caller_name],
+            ["Caller phone", item.caller_phone],
+            ["Host", item.host_name],
+            ["Host phone", item.host_phone],
+            [
+              "Call type",
+              item.call_type === "video" ? "Video" : item.call_type === "audio" ? "Audio" : "Unknown",
+            ],
+            [
+              "Status",
+              item.status === "connected"
+                ? "In progress"
+                : String(item.status || "unknown").replaceAll("_", " "),
+            ],
+            [
+              "Call started",
+              item.started_at
+                ? formatDateTime(String(item.started_at))
+                : "Not connected",
+            ],
+            [
+              "Call ended",
+              item.ended_at
+                ? formatDateTime(String(item.ended_at))
+                : item.status === "connected"
+                  ? "In progress"
+                  : "No end time recorded",
+            ],
+            ["Duration", formatTalkDuration(item.duration_seconds)],
+            ["User coins spent", `${Number(item.coins_spent || 0)} coins`],
+            [
+              "Host earnings",
+              `₹${Number(item.host_earnings_paise || 0) / 100}`,
+            ],
+            ["Call requested", formatDateTime(String(item.created_at || ""))],
+          ]
       : isDeletionRequest
         ? [
             ["Mobile", item.phone],
@@ -2627,7 +2675,20 @@ function RecordDetails({
           ];
   if (section === "Hosts")
     rows.push(
-      ["Online status", item.is_online ? "Online now" : "Offline"],
+      [
+        "Host availability",
+        item.is_online ? "Online · accepting calls" : "Offline · not accepting calls",
+      ],
+      [
+        "Call status",
+        item.is_in_call === true
+          ? "In call · both participants recently active"
+          : item.call_status_unconfirmed === true
+            ? "Database records a connected call, but live status is unconfirmed"
+            : item.incoming_call === true
+              ? "Incoming call"
+              : "Not in a call",
+      ],
       [
         "Last active",
         item.last_seen_at
@@ -2653,6 +2714,38 @@ function RecordDetails({
       ["Accepting audio calls", item.accepting_audio_calls === true ? "Yes" : "No"],
       ["Accepting video calls", item.accepting_video_calls === true ? "Yes" : "No"],
     );
+  if (
+    section === "Hosts" &&
+    (item.is_in_call === true ||
+      item.call_status_unconfirmed === true ||
+      item.incoming_call === true)
+  ) {
+    rows.push([
+      "Call type",
+      item.active_call_type === "video"
+        ? "Video"
+        : item.active_call_type === "audio"
+          ? "Audio"
+          : "Not recorded",
+    ]);
+    if (item.call_status_unconfirmed === true) {
+      rows.push([
+        "Call record",
+        "The database still has a connected call, but one or both participants have not sent a recent presence heartbeat.",
+      ]);
+      rows.push([
+        "Caller last active",
+        item.active_call_counterpart_last_seen_at
+          ? formatDateTime(String(item.active_call_counterpart_last_seen_at))
+          : "No recent presence recorded",
+      ]);
+    }
+    if (typeof item.active_call_started_at === "string")
+      rows.push([
+        item.incoming_call === true ? "Incoming call since" : "Call started",
+        formatDateTime(item.active_call_started_at),
+      ]);
+  }
   if (section === "Payments")
     rows.push(
       ["Payment status", paymentStatus(item).label],
@@ -2699,11 +2792,15 @@ function RecordDetails({
       ["Member type", item.is_host ? "Host" : profile.gender],
       [
         "Online status",
+        item.is_online ? "Online now" : "Offline",
+      ],
+      [
+        "Call status",
         item.is_in_call === true
-          ? "In call"
-          : item.is_online
-            ? "Online now"
-            : "Offline",
+          ? "In call · both participants recently active"
+          : item.call_status_unconfirmed === true
+            ? "Database records a connected call, but live status is unconfirmed"
+            : "Not in a call",
       ],
       [
         "Last active",
@@ -2712,11 +2809,30 @@ function RecordDetails({
           : "No recent activity recorded",
       ],
     );
-  if (section === "Users" && item.is_in_call === true) {
+  if (
+    section === "Users" &&
+    (item.is_in_call === true || item.call_status_unconfirmed === true)
+  ) {
     rows.push([
       "Call type",
-      item.active_call_type === "video" ? "Video" : "Audio",
+      item.active_call_type === "video"
+        ? "Video"
+        : item.active_call_type === "audio"
+          ? "Audio"
+          : "Not recorded",
     ]);
+    if (item.call_status_unconfirmed === true) {
+      rows.push([
+        "Call record",
+        "Database still says connected, but one or both participants have not sent a recent presence heartbeat.",
+      ]);
+      rows.push([
+        "Other participant last active",
+        item.active_call_counterpart_last_seen_at
+          ? formatDateTime(String(item.active_call_counterpart_last_seen_at))
+          : "No recent presence recorded",
+      ]);
+    }
     if (typeof item.active_call_started_at === "string")
       rows.push([
         "Call started",
@@ -2847,6 +2963,7 @@ function LiveWorkspace({
   canCreateHost: boolean;
 }) {
   const [items, setItems] = useState<Record<string, unknown>[]>([]);
+  const [callHistoryHasMore, setCallHistoryHasMore] = useState(false);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [hasLoaded, setHasLoaded] = useState(false);
@@ -2877,13 +2994,45 @@ function LiveWorkspace({
   > | null>(null);
   const [hostEditTarget, setHostEditTarget] = useState<Record<string, unknown> | null>(null);
   const [creatingInstagramHost, setCreatingInstagramHost] = useState(false);
-  const load = async (initial = false) => {
+  const load = async (initial = false, loadOlderCalls = false) => {
     if (initial || !hasLoaded) setLoading(true);
     else setRefreshing(true);
     setError("");
     try {
-      const data = await adminRequest(session, listActions[section]);
-      setItems(data.items || []);
+      const lastCall = loadOlderCalls ? items[items.length - 1] : null;
+      if (
+        section === "Call history" &&
+        loadOlderCalls &&
+        (!lastCall ||
+          typeof lastCall.created_at !== "string" ||
+          typeof lastCall.id !== "string")
+      )
+        throw new Error("Could not find the cursor for older call records.");
+      const data = await adminRequest(
+        session,
+        listActions[section],
+        section === "Call history"
+          ? {
+              limit: 100,
+              ...(loadOlderCalls && lastCall
+                ? {
+                    before_created_at: lastCall.created_at,
+                    before_id: lastCall.id,
+                  }
+                : {}),
+            }
+          : {},
+      );
+      const nextItems = data.items || [];
+      if (section === "Call history") {
+        setItems((current) =>
+          loadOlderCalls ? [...current, ...nextItems] : nextItems,
+        );
+        setCallHistoryHasMore(data.has_more === true);
+      } else {
+        setItems(nextItems);
+        setCallHistoryHasMore(false);
+      }
       setHasLoaded(true);
       setLastUpdated(new Date());
     } catch (cause) {
@@ -2943,6 +3092,7 @@ function LiveWorkspace({
   };
   useEffect(() => {
     setHasLoaded(false);
+    setCallHistoryHasMore(false);
     void load(true);
     setLocalSearch("");
     setStatusFilter("all");
@@ -2994,7 +3144,11 @@ function LiveWorkspace({
     ),
   ].sort();
   const recordDate = (item: Record<string, unknown>) =>
-    String(item.requested_at || item.created_at || item.submitted_at || "");
+    String(
+      section === "Call history"
+        ? item.started_at || item.created_at || ""
+        : item.requested_at || item.created_at || item.submitted_at || "",
+    );
   const filteredRows = items
     .filter((item) => {
       const value = recordDate(item);
@@ -3010,15 +3164,13 @@ function LiveWorkspace({
           (memberTypeFilter === "male-users" && item.gender === "Male")) &&
         ((section !== "Users" && section !== "Hosts") ||
           presenceFilter === "all" ||
-          (section === "Users" &&
-            presenceFilter === "in-call" &&
-            item.is_in_call === true) ||
+          (presenceFilter === "in-call" && item.is_in_call === true) ||
+          (presenceFilter === "call-unconfirmed" &&
+            item.call_status_unconfirmed === true) ||
           (presenceFilter === "online" &&
-            item.is_online === true &&
-            (section !== "Users" || item.is_in_call !== true)) ||
+            item.is_online === true) ||
           (presenceFilter === "offline" &&
-            item.is_online !== true &&
-            (section !== "Users" || item.is_in_call !== true))) &&
+            item.is_online !== true)) &&
         (!dateFrom || dateOnly >= dateFrom) &&
         (!dateTo || dateOnly <= dateTo)
       );
@@ -3046,6 +3198,8 @@ function LiveWorkspace({
     String(
       section === "Support"
         ? item.subject || profile(item).display_name || item.phone || item.id
+        : section === "Call history"
+          ? `${item.caller_name || item.caller_phone || "Unknown caller"} → ${item.host_name || item.host_phone || "Unknown Host"}`
         : profile(item).display_name ||
             item.display_name ||
             item.reported_user_name ||
@@ -3058,6 +3212,8 @@ function LiveWorkspace({
   const detail = (item: Record<string, unknown>) => {
     if (section === "Payments")
       return `₹${Number(item.amount_paise || 0) / 100} · ${Number(item.coins || 0)} coins`;
+    if (section === "Call history")
+      return `${item.status === "connected" ? "In progress" : String(item.status || "unknown").replaceAll("_", " ")} · ${formatTalkDuration(item.duration_seconds)} · ${Number(item.coins_spent || 0)} coins spent · ₹${Number(item.host_earnings_paise || 0) / 100} Host earnings`;
     const value = String(
       item.status ||
         item.account_status ||
@@ -3108,6 +3264,14 @@ function LiveWorkspace({
                 : status === "refunded"
                   ? "Refunded"
                   : status
+      : section === "Call history"
+        ? status === "connected"
+          ? "In progress"
+          : status === "ended"
+            ? "Ended"
+            : status === "rejected"
+              ? "Declined"
+              : status[0].toUpperCase() + status.slice(1)
       : section === "Payouts"
       ? status === "pending"
         ? "Pending review"
@@ -3124,6 +3288,8 @@ function LiveWorkspace({
   const date = (item: Record<string, unknown>) =>
     section === "Account deletions"
       ? `Requested ${formatDateTime(String(item.requested_at || ""))} · Scheduled ${formatDateTime(String(item.scheduled_for || ""))}`
+      : section === "Call history"
+        ? `Started ${item.started_at ? formatDateTime(String(item.started_at)) : "Not connected"} · Ended ${item.ended_at ? formatDateTime(String(item.ended_at)) : item.status === "connected" ? "In progress" : "No end time"} · ${formatTalkDuration(item.duration_seconds)}`
       : section === "Payouts"
       ? `₹${Number(item.amount_paise || 0) / 100} · Requested ${formatDateTime(String(item.created_at || ""))}${item.review_due_at ? ` · Review by ${formatDateTime(String(item.review_due_at))}` : ""} · Host total paid ₹${Number(item.total_withdrawn_paise || 0) / 100} · Available ₹${Number(item.available_earnings_paise || 0) / 100}`
       : section === "Coin packs"
@@ -3817,14 +3983,20 @@ function LiveWorkspace({
             </p>
             <h2>
               {section}
-              {section === "Audit log" ? "" : " operations"}
+              {section === "Audit log" || section === "Call history"
+                ? ""
+                : " operations"}
             </h2>
             <p>
               {section === "Payouts"
                 ? overdueCount
                   ? `${overdueCount} overdue request${overdueCount === 1 ? "" : "s"} needs attention. Open requests are prioritised oldest first.`
                   : "Open requests are prioritised oldest first so you can meet the review target."
-                : "Protected records from Supabase."}
+                : section === "Call history"
+                  ? "User charges and Host earnings are summed from their billing ledgers. Load older calls to browse, search, or filter prior records."
+                : section === "Users" || section === "Hosts"
+                  ? "Online reflects the host's Go online setting or a member's recent presence. In call requires recent presence from both participants; stale connected sessions are marked Call unconfirmed."
+                  : "Protected records from Supabase."}
             </p>
           </div>
           <div className="workspace-heading-actions">
@@ -3849,7 +4021,7 @@ function LiveWorkspace({
               onClick={exportRows}
               disabled={loading || !filteredRows.length}
             >
-              Export CSV
+              {section === "Call history" ? "Export loaded CSV" : "Export CSV"}
             </button>
             <button
               className="outline-button"
@@ -3908,12 +4080,11 @@ function LiveWorkspace({
               <option value="all">All presence statuses</option>
               <option value="online">Online now</option>
               <option value="offline">Offline</option>
-              {section === "Users" && (
-                <option value="in-call">In a call</option>
-              )}
+              <option value="in-call">In a call</option>
+              <option value="call-unconfirmed">Call unconfirmed</option>
             </select>
           )}
-          {section === "Payouts" && (
+          {(section === "Payouts" || section === "Call history") && (
             <>
               <label className="date-filter">
                 <span>From</span>
@@ -3963,7 +4134,11 @@ function LiveWorkspace({
             <option value="newest">Newest first</option>
             <option value="oldest">Oldest first</option>
           </select>
-          <small>{filteredRows.length} records</small>
+          <small>
+            {section === "Call history"
+              ? `${items.length} calls loaded`
+              : `${filteredRows.length} records`}
+          </small>
         </div>
         {noteTarget && (
           <section className="case-composer">
@@ -4019,20 +4194,32 @@ function LiveWorkspace({
                     {(section === "Hosts" || section === "Users") && (
                       <span
                         className={`member-online-badge ${
-                          section === "Users" && item.is_in_call === true
-                            ? "is-in-call"
-                            : item.is_online === true
-                              ? "is-online"
-                              : ""
+                          item.is_online === true ? "is-online" : ""
                         }`}
                       >
-                        {section === "Users" && item.is_in_call === true
-                          ? "In call"
-                          : item.is_online === true
-                            ? "Online"
-                            : "Offline"}
+                        {item.is_online === true ? "Online" : "Offline"}
                       </span>
                     )}
+                    {(section === "Hosts" || section === "Users") &&
+                      (item.is_in_call === true ||
+                        item.call_status_unconfirmed === true ||
+                        item.incoming_call === true) && (
+                        <span
+                          className={`member-online-badge ${
+                            item.is_in_call === true
+                              ? "is-in-call"
+                              : item.call_status_unconfirmed === true
+                                ? "is-call-unconfirmed"
+                                : "is-incoming-call"
+                          }`}
+                        >
+                          {item.is_in_call === true
+                            ? "In call"
+                            : item.call_status_unconfirmed === true
+                              ? "Call unconfirmed"
+                              : "Incoming call"}
+                        </span>
+                      )}
                   </div>
                   {section === "Payments" && (
                     <div className={`payment-status-badge payment-status-badge--${paymentStatus(item).tone}`}>
@@ -4105,7 +4292,8 @@ function LiveWorkspace({
             {!rows.length && <p className="admin-empty">No records found.</p>}
           </div>
         )}
-        {!loading && pages > 1 && (
+        {!loading &&
+          (pages > 1 || (section === "Call history" && callHistoryHasMore)) && (
           <div className="list-pagination">
             <button
               className="outline-button"
@@ -4124,6 +4312,16 @@ function LiveWorkspace({
             >
               Next
             </button>
+            {section === "Call history" &&
+              callHistoryHasMore && (
+                <button
+                  className="outline-button"
+                  onClick={() => void load(false, true)}
+                  disabled={refreshing}
+                >
+                  {refreshing ? "Loading…" : "Load older calls"}
+                </button>
+              )}
           </div>
         )}
         {error && <p className="login-message">{error}</p>}
