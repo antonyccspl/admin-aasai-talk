@@ -9,6 +9,8 @@ import {
 } from "react";
 import type { Session } from "@supabase/supabase-js";
 import { supabase, supabaseConfigured } from "./lib/supabase";
+import { adminRequest, formatDateTime, formatTalkDuration } from "./lib/api";
+import { AuditLogPage, LiveCallsPanel, MemberActivity, TrendsPanel } from "./insights";
 import "./styles.css";
 import {
   Avatar,
@@ -113,16 +115,6 @@ function persistSection(section: Section) {
     `${url.pathname}${url.search}${url.hash}`,
   );
 }
-function formatTalkDuration(seconds: unknown) {
-  const safeSeconds = Math.max(0, Number(seconds) || 0);
-  const hours = Math.floor(safeSeconds / 3600);
-  const minutes = (safeSeconds % 3600) / 60;
-  const minuteText = minutes.toLocaleString("en-IN", {
-    maximumFractionDigits: 2,
-    minimumFractionDigits: 0,
-  });
-  return hours ? `${hours}h ${minuteText}m` : `${minuteText} min`;
-}
 
 function App() {
   const [session, setSession] = useState<Session | null>(null);
@@ -138,6 +130,13 @@ function App() {
   const [signingOut, setSigningOut] = useState(false);
   const [navigationOpen, setNavigationOpen] = useState(false);
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
+  // Desktop sidebar can shrink to an icon rail; the choice is remembered.
+  const [collapsed, setCollapsed] = useState(
+    () => window.localStorage.getItem("aasai-admin-sidebar") === "collapsed",
+  );
+  useEffect(() => {
+    window.localStorage.setItem("aasai-admin-sidebar", collapsed ? "collapsed" : "expanded");
+  }, [collapsed]);
   const [badges, setBadges] = useState<Partial<Record<Section, number>>>({});
   const searchInput = useRef<HTMLInputElement | null>(null);
   const sectionTitle = useMemo(
@@ -180,6 +179,8 @@ function App() {
       if (event.key === "/" && !typing) {
         event.preventDefault();
         searchInput.current?.focus();
+      } else if (event.key === "[" && !typing && !event.ctrlKey && !event.metaKey) {
+        setCollapsed((value) => !value);
       } else if (event.key === "Escape") {
         setNavigationOpen(false);
         setAccountMenuOpen(false);
@@ -313,7 +314,9 @@ function App() {
     setNavigationOpen(false);
   };
   return (
-    <main className={`admin-shell ${navigationOpen ? "navigation-open" : ""}`}>
+    <main
+      className={`admin-shell ${navigationOpen ? "navigation-open" : ""} ${collapsed ? "sidebar-collapsed" : ""}`}
+    >
       <button
         className="mobile-nav-backdrop"
         aria-label="Close navigation"
@@ -347,6 +350,8 @@ function App() {
                     className={`nav-item ${section === item.name ? "selected" : ""}`}
                     aria-current={section === item.name ? "page" : undefined}
                     onClick={() => go(item.name)}
+                    title={collapsed ? item.name : undefined}
+                    data-tip={item.name}
                   >
                     <Icon name={item.icon} />
                     <span>{item.name}</span>
@@ -362,9 +367,21 @@ function App() {
           })}
         </nav>
         <div className="sidebar-bottom">
+          <button
+            className="sidebar-toggle"
+            onClick={() => setCollapsed((value) => !value)}
+            aria-label={collapsed ? "Expand menu" : "Collapse menu"}
+            aria-pressed={collapsed}
+            title={collapsed ? "Expand menu  [" : "Collapse menu  ["}
+            data-tip={collapsed ? "Expand menu" : "Collapse menu"}
+          >
+            <Icon name="sidebar" size={17} />
+            <span>Collapse menu</span>
+            <kbd>[</kbd>
+          </button>
           <div className="sidebar-footer">
             <Icon name="shield" size={15} />
-            Every action is audit logged
+            <span>Every action is audit logged</span>
           </div>
         </div>
       </aside>
@@ -477,6 +494,8 @@ function App() {
           <AdminAccess key={section} session={session} />
         ) : section === "Coin packs" ? (
           <SpecialOffers key={section} session={session} />
+        ) : section === "Audit log" && adminInfo?.role === "super_admin" ? (
+          <AuditLogPage key={section} session={session} />
         ) : [
             "Hosts",
             "Call history",
@@ -770,10 +789,6 @@ function Overview({
       : range === "custom"
         ? "Selected dates"
         : `Last ${range} days`;
-  const revenue = Number(live.revenue_paise || 0) / 100;
-  const earnings = Number(live.host_earnings_paise || 0) / 100;
-  const withdrawn = Number(live.withdrawals_completed_paise || 0) / 100;
-  const paid = Math.max(revenue, earnings, 1);
   const onlineList = (
     title: string,
     eyebrow: string,
@@ -944,6 +959,7 @@ function Overview({
         <Metric label="Active Hosts" value={count(live.active_hosts)} note="Approved Host profiles" tone="violet" icon="hosts" />
         <Metric label="Pending approvals" value={count(pending)} note="Hosts and withdrawals" tone="gold" icon="clock" />
       </section>
+      <LiveCallsPanel session={session} />
       <section className="panel live-presence-panel">
         <div className="presence-heading">
           <div>
@@ -989,40 +1005,7 @@ function Overview({
           !presenceError && <p className="presence-loading">Loading online members…</p>
         )}
       </section>
-      <section className="panel dashboard-visual">
-        <div className="panel-heading">
-          <div>
-            <h2>Revenue and Host earnings</h2>
-            <p>{rangeLabel}</p>
-          </div>
-          <button className="btn btn--ghost btn--sm" onClick={() => onNavigate("Performance")}>
-            Open reports <Icon name="chevron" size={14} />
-          </button>
-        </div>
-        <div className="snapshot-bars">
-          <p>
-            <span>Captured revenue</span>
-            <b>{rupees(live.revenue_paise)}</b>
-            <i>
-              <em style={{ width: `${Math.max(4, (revenue / paid) * 100)}%` }} />
-            </i>
-          </p>
-          <p>
-            <span>Host earnings</span>
-            <b>{rupees(live.host_earnings_paise)}</b>
-            <i>
-              <em className="alt" style={{ width: `${Math.max(4, (earnings / paid) * 100)}%` }} />
-            </i>
-          </p>
-          <p>
-            <span>Paid out to Hosts</span>
-            <b>{rupees(live.withdrawals_completed_paise)}</b>
-            <i>
-              <em className="alt2" style={{ width: `${Math.max(4, (withdrawn / paid) * 100)}%` }} />
-            </i>
-          </p>
-        </div>
-      </section>
+      <TrendsPanel session={session} />
     </div>
   );
 }
@@ -2566,28 +2549,6 @@ const listActions: Record<LiveSection, string> = {
   "Coin packs": "list_coin_packs",
   "Audit log": "list_audit_logs",
 };
-async function adminRequest(
-  session: Session,
-  action: string,
-  payload: Record<string, unknown> = {},
-) {
-  const response = await fetch(
-    `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/admin-portal`,
-    {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        apikey: import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY,
-        Authorization: `Bearer ${session.access_token}`,
-      },
-      body: JSON.stringify({ action, ...payload }),
-    },
-  );
-  const data = await response.json();
-  if (!response.ok)
-    throw new Error(data.error || "The request could not be completed.");
-  return data;
-}
 type InstagramHostSubmission = {
   payload: Record<string, unknown>;
   photo: File;
@@ -2625,15 +2586,6 @@ async function adminMultipartRequest(
   if (!response.ok)
     throw new Error(data.error || "The Host could not be created.");
   return data;
-}
-function formatDateTime(value: string) {
-  const date = new Date(value);
-  if (!value || Number.isNaN(date.getTime())) return "—";
-  return new Intl.DateTimeFormat("en-IN", {
-    dateStyle: "medium",
-    timeStyle: "short",
-    timeZone: "Asia/Kolkata",
-  }).format(date);
 }
 function formatDate(value: unknown) {
   if (typeof value !== "string" || !value) return "—";
@@ -4742,6 +4694,10 @@ function LiveWorkspace({
               </button>
             </header>
             <RecordDetails section={section} item={selected} open />
+            {(section === "Users" || section === "Hosts") &&
+              /^\+\d{8,15}$/.test(String(selected.phone || "")) && (
+                <MemberActivity session={session} phone={String(selected.phone)} />
+              )}
             {(() => {
               // Use the freshest copy of the record so actions reflect its status.
               const latest =
