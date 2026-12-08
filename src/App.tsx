@@ -3591,11 +3591,35 @@ function LiveWorkspace({
             : "Deletion request cancelled.",
         );
       };
+      const completeDeletion = () => {
+        const typed = window.prompt(
+          `Permanently delete ${String(item.phone)}?\n\n` +
+            "This removes their profile, photos, ID documents, bank/UPI details, messages and login, " +
+            "and locks the number. Payment, earnings, call, support and safety records are kept.\n\n" +
+            "This cannot be undone. Type DELETE to confirm.",
+        );
+        if (typed?.trim().toUpperCase() !== "DELETE") return;
+        void act(
+          "complete_account_deletion",
+          item,
+          { phone: item.phone },
+          "Account deleted.",
+        );
+      };
       return (
         <div className="record-actions">
           {status === "pending" && (
             <button onClick={() => review("processing")} disabled={disabled}>
               Start review
+            </button>
+          )}
+          {status === "processing" && (
+            <button
+              onClick={completeDeletion}
+              disabled={disabled}
+              style={{ background: "#b42318", borderColor: "#b42318", color: "#fff" }}
+            >
+              Complete deletion
             </button>
           )}
           <button onClick={() => review("cancelled")} disabled={disabled}>
