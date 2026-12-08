@@ -9,32 +9,20 @@ import {
 } from "react";
 import type { Session } from "@supabase/supabase-js";
 import { supabase, supabaseConfigured } from "./lib/supabase";
-import "./App.css";
-import "./auth.css";
-import "./admin-access.css";
-import "./admin-create.css";
-import "./admin-page-access.css";
-import "./auth-enhancements.css";
-import "./admin-security.css";
-import "./admin-access-stack.css";
-import "./responsive.css";
-import "./live-workspace.css";
-import "./sidebar-fix.css";
-import "./compact-overview.css";
-import "./portal-loader.css";
-import "./dashboard-enhancements.css";
-import "./performance-reports.css";
-import "./admin-access-rework.css";
-import "./admin-identity.css";
-import "./admin-access-fix.css";
-import "./global-search.css";
-import "./performance-alignment.css";
-import "./report-center.css";
-import "./offers.css";
-import "./compact-portal.css";
-import "./host-onboarding.css";
-import "./live-presence.css";
-import "./host-actions.css";
+import "./styles.css";
+import {
+  Avatar,
+  Icon,
+  StatusPill,
+  count,
+  fromLocalInput,
+  relativeTime,
+  rupees,
+  toLocalInput,
+  useConfirm,
+  useToast,
+  type ConfirmOptions,
+} from "./ui";
 
 type Section =
   | "Overview"
@@ -71,21 +59,22 @@ type PayoutAction = {
 };
 const STANDARD_COINS_PER_RUPEE = 1.5;
 
-const navigation: { name: Section; icon: string; count?: string }[] = [
-  { name: "Overview", icon: "▦" },
-  { name: "Performance", icon: "▥" },
-  { name: "Call history", icon: "◴" },
-  { name: "Hosts", icon: "♙" },
-  { name: "Payouts", icon: "₹" },
-  { name: "Payments", icon: "◫" },
-  { name: "Users", icon: "◎" },
-  { name: "Account deletions", icon: "⌫" },
-  { name: "Reports", icon: "◈" },
-  { name: "Support", icon: "?" },
-  { name: "Coin packs", icon: "◌" },
-  { name: "Admin access", icon: "◉" },
-  { name: "Audit log", icon: "◷" },
+const navigation: { name: Section; icon: string; group: string; summary: string }[] = [
+  { name: "Overview", icon: "overview", group: "Dashboard", summary: "Live numbers and the work that needs you today." },
+  { name: "Performance", icon: "performance", group: "Dashboard", summary: "Reports on calls, Hosts, users, payments and safety." },
+  { name: "Hosts", icon: "hosts", group: "People", summary: "Review applications, set up and manage Hosts." },
+  { name: "Users", icon: "users", group: "People", summary: "Find members and manage account status." },
+  { name: "Call history", icon: "calls", group: "People", summary: "Every call with duration, coins spent and Host earnings." },
+  { name: "Payouts", icon: "payouts", group: "Money", summary: "Review and pay Host withdrawal requests." },
+  { name: "Payments", icon: "payments", group: "Money", summary: "Coin purchases from Cashfree and wallet credits." },
+  { name: "Coin packs", icon: "coins", group: "Money", summary: "Wallet packs and special offers shown in the app." },
+  { name: "Reports", icon: "reports", group: "Trust & safety", summary: "Member reports that need a decision." },
+  { name: "Support", icon: "support", group: "Trust & safety", summary: "Reply to member support requests." },
+  { name: "Account deletions", icon: "deletions", group: "Trust & safety", summary: "Review and complete account-deletion requests." },
+  { name: "Admin access", icon: "access", group: "Settings", summary: "Staff accounts, roles and page access." },
+  { name: "Audit log", icon: "audit", group: "Settings", summary: "Every admin action, with before and after values." },
 ];
+const navigationGroups = ["Dashboard", "People", "Money", "Trust & safety", "Settings"];
 const rolePages: Record<AdminInfo["role"], Section[]> = {
   super_admin: [
     "Overview",
@@ -148,10 +137,58 @@ function App() {
   );
   const [signingOut, setSigningOut] = useState(false);
   const [navigationOpen, setNavigationOpen] = useState(false);
+  const [accountMenuOpen, setAccountMenuOpen] = useState(false);
+  const [badges, setBadges] = useState<Partial<Record<Section, number>>>({});
+  const searchInput = useRef<HTMLInputElement | null>(null);
   const sectionTitle = useMemo(
     () => (section === "Overview" ? "Operations overview" : section),
     [section],
   );
+  // Pending-work counts for the sidebar, refreshed every minute.
+  useEffect(() => {
+    if (access !== "allowed" || !session) return;
+    let active = true;
+    const loadBadges = () =>
+      void adminRequest(session, "dashboard", { days: 30 })
+        .then((data) => {
+          if (!active) return;
+          const metrics = (data.metrics || {}) as Record<string, number>;
+          setBadges({
+            Hosts: Number(metrics.hosts_pending || 0),
+            Payouts: Number(metrics.payouts_pending || 0),
+            Reports: Number(metrics.safety_pending || 0),
+          });
+        })
+        .catch(() => undefined);
+    loadBadges();
+    const interval = window.setInterval(loadBadges, 60000);
+    return () => {
+      active = false;
+      window.clearInterval(interval);
+    };
+  }, [access, session]);
+  // "/" focuses search; Escape closes the mobile menu.
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      const typing =
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable);
+      if (event.key === "/" && !typing) {
+        event.preventDefault();
+        searchInput.current?.focus();
+      } else if (event.key === "Escape") {
+        setNavigationOpen(false);
+        setAccountMenuOpen(false);
+        if (target === searchInput.current) setSearchResults([]);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
   useEffect(() => {
     if (!supabaseConfigured) return setAccess("denied");
     void supabase.auth
@@ -247,7 +284,8 @@ function App() {
     return (
       <AccessCard
         title="Admin access not granted"
-        message="This account has not been approved by a Super Admin yet."
+        message="This account has not been approved by a Super Admin yet. Sign out and use an approved admin account, or ask your Super Admin for access."
+        onSignOut={() => void supabase.auth.signOut()}
       />
     );
   const logout = async () => {
@@ -258,6 +296,22 @@ function App() {
     setAccess("denied");
     setSigningOut(false);
   };
+  const visibleNavigation = navigation.filter((item) =>
+    adminInfo?.pages.includes(item.name),
+  );
+  const current = navigation.find((item) => item.name === section);
+  const roleLabel =
+    adminInfo?.role === "super_admin"
+      ? "Super Admin"
+      : adminInfo?.role === "finance_admin"
+        ? "Finance Admin"
+        : adminInfo?.role === "moderator"
+          ? "Moderator"
+          : "Support";
+  const go = (next: Section) => {
+    setSection(next);
+    setNavigationOpen(false);
+  };
   return (
     <main className={`admin-shell ${navigationOpen ? "navigation-open" : ""}`}>
       <button
@@ -267,109 +321,156 @@ function App() {
       />
       <aside className="sidebar">
         <div className="brand">
-          <span className="brand-mark">A</span>
-          <span>Aasai Talk</span>
+          <img src="/aasai-talk-favicon.jpg" alt="" className="brand-logo" />
+          <div>
+            <strong>Aasai Talk</strong>
+            <span>Admin portal</span>
+          </div>
+          <button
+            className="sidebar-close"
+            aria-label="Close navigation"
+            onClick={() => setNavigationOpen(false)}
+          >
+            <Icon name="close" />
+          </button>
         </div>
-        <div className="portal-label">ADMIN PORTAL</div>
         <nav aria-label="Admin sections">
-          {navigation
-            .filter((item) => adminInfo?.pages.includes(item.name))
-            .map((item) => (
-              <button
-                key={item.name}
-                className={`nav-item ${section === item.name ? "selected" : ""}`}
-                onClick={() => {
-                  setSection(item.name);
-                  setNavigationOpen(false);
-                }}
-              >
-                <span className="nav-icon">{item.icon}</span>
-                <span>{item.name}</span>
-                {item.count && <span className="nav-count">{item.count}</span>}
-              </button>
-            ))}
+          {navigationGroups.map((group) => {
+            const items = visibleNavigation.filter((item) => item.group === group);
+            if (!items.length) return null;
+            return (
+              <div className="nav-group" key={group}>
+                <p className="nav-group__label">{group}</p>
+                {items.map((item) => (
+                  <button
+                    key={item.name}
+                    className={`nav-item ${section === item.name ? "selected" : ""}`}
+                    aria-current={section === item.name ? "page" : undefined}
+                    onClick={() => go(item.name)}
+                  >
+                    <Icon name={item.icon} />
+                    <span>{item.name}</span>
+                    {Boolean(badges[item.name]) && (
+                      <span className="nav-count" aria-label={`${badges[item.name]} pending`}>
+                        {badges[item.name]}
+                      </span>
+                    )}
+                  </button>
+                ))}
+              </div>
+            );
+          })}
         </nav>
         <div className="sidebar-bottom">
           <div className="sidebar-footer">
-            <span className="status-dot" />
-            Secure server actions only
+            <Icon name="shield" size={15} />
+            Every action is audit logged
           </div>
-          <button
-            className="logout-button"
-            onClick={() => void logout()}
-            disabled={signingOut}
-          >
-            {signingOut ? "Logging out…" : "↪  Log out"}
-          </button>
         </div>
       </aside>
       <section className="content">
         <header className="topbar">
-          <div className="page-title">
-            <button
-              className="mobile-menu-button"
-              aria-label="Open navigation"
-              aria-expanded={navigationOpen}
-              onClick={() => setNavigationOpen(true)}
-            >
-              ☰
-            </button>
-            <div>
-              <p className="eyebrow">AASAI TALK · ADMIN</p>
-              <h1>{sectionTitle}</h1>
-            </div>
-          </div>
-          <div className="topbar-actions">
-            <div className="global-search">
-              <label className="search">
-                <span>⌕</span>
-                <input
-                  value={search}
-                  onChange={(event) => setSearch(event.target.value)}
-                  placeholder="Search users, Hosts, payouts…"
-                  aria-label="Search portal records"
-                />
-              </label>
-              {searchResults.length > 0 && (
-                <div className="search-results" role="listbox">
-                  {searchResults.map((result, index) => (
-                    <button
-                      key={`${String(result.kind)}-${String(result.query)}-${index}`}
-                      onClick={() => {
-                        setSection(result.section as Section);
-                        setSearch(String(result.query || ""));
-                        setSearchResults([]);
-                      }}
-                    >
-                      <span>{String(result.kind)}</span>
-                      <strong>{String(result.title)}</strong>
-                      <small>{String(result.subtitle)}</small>
-                    </button>
-                  ))}
-                </div>
+          <button
+            className="icon-button mobile-menu-button"
+            aria-label="Open navigation"
+            aria-expanded={navigationOpen}
+            onClick={() => setNavigationOpen(true)}
+          >
+            <Icon name="menu" />
+          </button>
+          <div className="global-search">
+            <label className="search">
+              <Icon name="search" size={16} />
+              <input
+                ref={searchInput}
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+                placeholder="Search members, Hosts, payouts…"
+                aria-label="Search portal records"
+              />
+              {search ? (
+                <button
+                  className="search-clear"
+                  aria-label="Clear search"
+                  onClick={() => {
+                    setSearch("");
+                    setSearchResults([]);
+                  }}
+                >
+                  <Icon name="close" size={14} />
+                </button>
+              ) : (
+                <kbd title="Press / to search">/</kbd>
               )}
-            </div>
-            <div
+            </label>
+            {searchResults.length > 0 && (
+              <div className="search-results" role="listbox">
+                {searchResults.map((result, index) => (
+                  <button
+                    key={`${String(result.kind)}-${String(result.query)}-${index}`}
+                    onClick={() => {
+                      setSection(result.section as Section);
+                      setSearch(String(result.query || ""));
+                      setSearchResults([]);
+                    }}
+                  >
+                    <span className="search-results__kind">{String(result.kind)}</span>
+                    <strong>{String(result.title)}</strong>
+                    <small>{String(result.subtitle)}</small>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+          <div className="account-menu">
+            <button
               className="admin-identity"
-              title={
-                adminInfo?.role === "super_admin"
-                  ? "Signed in as Super Admin"
-                  : "Signed in as Staff Admin"
-              }
+              aria-haspopup="menu"
+              aria-expanded={accountMenuOpen}
+              onClick={() => setAccountMenuOpen((open) => !open)}
             >
               <span className="admin-avatar">
-                {adminInfo?.role === "super_admin" ? "SA" : "AD"}
+                {(adminInfo?.email || "A").slice(0, 1).toUpperCase()}
               </span>
-              <span className="admin-role-label">
-                {adminInfo?.role === "super_admin"
-                  ? "Super Admin"
-                  : "Staff Admin"}
+              <span className="admin-identity__text">
+                <strong>{roleLabel}</strong>
+                <small>{adminInfo?.email}</small>
               </span>
-            </div>
+            </button>
+            {accountMenuOpen && (
+              <>
+                <button
+                  className="menu-backdrop"
+                  aria-label="Close menu"
+                  onClick={() => setAccountMenuOpen(false)}
+                />
+                <div className="menu" role="menu">
+                  <div className="menu__header">
+                    <strong>{adminInfo?.email}</strong>
+                    <small>{roleLabel}</small>
+                  </div>
+                  <button
+                    role="menuitem"
+                    className="menu__item menu__item--danger"
+                    onClick={() => void logout()}
+                    disabled={signingOut}
+                  >
+                    <Icon name="logout" size={16} />
+                    {signingOut ? "Logging out…" : "Log out"}
+                  </button>
+                </div>
+              </>
+            )}
           </div>
         </header>
+        <div className="page-header">
+          <div>
+            <h1>{sectionTitle}</h1>
+            {current && <p>{current.summary}</p>}
+          </div>
+        </div>
         {section === "Overview" ? (
-          <Overview key={section} session={session} onNavigate={setSection} />
+          <Overview key={section} session={session} onNavigate={go} />
         ) : section === "Performance" ? (
           <PerformanceReports key={section} session={session} />
         ) : section === "Admin access" && adminInfo?.role === "super_admin" ? (
@@ -424,7 +525,7 @@ function Login() {
     <div className="access-page">
       <section className="access-card login-card">
         <div className="login-brand">
-          <span className="brand-mark">A</span>
+          <img src="/aasai-talk-favicon.jpg" alt="" className="brand-logo" />
           <div>
             <p className="eyebrow">AASAI TALK</p>
             <span>Secure admin portal</span>
@@ -517,16 +618,29 @@ function Login() {
     </div>
   );
 }
-function AccessCard({ title, message }: { title: string; message: string }) {
+function AccessCard({
+  title,
+  message,
+  onSignOut,
+}: {
+  title: string;
+  message: string;
+  onSignOut?: () => void;
+}) {
   return (
     <div className="access-page">
       <section className="access-card">
-        <span className="brand-mark">A</span>
+        <img src="/aasai-talk-favicon.jpg" alt="" className="brand-logo brand-logo--large" />
         <p className="eyebrow">AASAI TALK · SECURE ADMIN</p>
         <h1>{title}</h1>
         <p>{message}</p>
         {title === "Checking secure access" && (
           <PortalLoader label="Verifying access" compact />
+        )}
+        {onSignOut && (
+          <button className="btn btn--ghost access-button" onClick={onSignOut}>
+            <Icon name="logout" size={16} /> Sign out
+          </button>
         )}
       </section>
     </div>
@@ -650,26 +764,6 @@ function Overview({
     );
   const live = metrics || {};
   const pending = (live.hosts_pending || 0) + (live.payouts_pending || 0);
-  const queue = [
-    [
-      "Host applications",
-      `${live.hosts_pending ?? "…"} awaiting review`,
-      "Review Hosts",
-      "Hosts",
-    ],
-    [
-      "Withdrawal requests",
-      `${live.payouts_pending ?? "…"} awaiting finance review`,
-      "Review payouts",
-      "Payouts",
-    ],
-    [
-      "User reports",
-      `${live.safety_pending ?? "…"} reports require action`,
-      "Open reports",
-      "Reports",
-    ],
-  ] as const;
   const rangeLabel =
     range === "all"
       ? "All-time"
@@ -693,7 +787,7 @@ function Overview({
           <p className="eyebrow">{eyebrow}</p>
           <h3>{title}</h3>
         </div>
-        <strong>{total.toLocaleString("en-IN")}</strong>
+        <strong className="presence-total">{total.toLocaleString("en-IN")}</strong>
       </header>
       {members.length ? (
         <div className="presence-members">
@@ -704,7 +798,10 @@ function Overview({
             const username = String(member.username || "");
             return (
               <article className="presence-member" key={String(member.phone)}>
-                <span className="presence-dot" aria-label="Online" />
+                <span className="presence-avatar">
+                  <Avatar name={name} src={member.avatar_url} size={34} />
+                  <span className="presence-dot" aria-label="Online" />
+                </span>
                 <div>
                   <strong>{name}</strong>
                   <span>
@@ -738,116 +835,122 @@ function Overview({
       )}
     </section>
   );
+  const queueItems = [
+    {
+      title: "Host applications",
+      value: live.hosts_pending,
+      text: "awaiting review",
+      action: "Review Hosts",
+      target: "Hosts" as Section,
+      icon: "hosts",
+    },
+    {
+      title: "Withdrawal requests",
+      value: live.payouts_pending,
+      text: "awaiting finance review",
+      action: "Review payouts",
+      target: "Payouts" as Section,
+      icon: "payouts",
+    },
+    {
+      title: "Member reports",
+      value: live.safety_pending,
+      text: "need a decision",
+      action: "Open reports",
+      target: "Reports" as Section,
+      icon: "reports",
+    },
+  ];
   return (
-    <div className="page-grid">
-      <section className="hero-card">
-        <div>
-          <p className="eyebrow accent">LIVE OPERATIONS</p>
-          <h2>
-            Aasai Talk
-            <br />
-            at a glance.
-          </h2>
-          <p className="hero-copy">
-            Live data from your app: users, Hosts, payments, and reports needing
-            a decision.
-          </p>
-          <div className="dashboard-filter">
-            <select
-              className="dashboard-range"
-              value={range}
-              onChange={(event) => setRange(event.target.value as typeof range)}
+    <div className="page-grid overview">
+      <div className="toolbar">
+        <div className="segmented" role="group" aria-label="Date range">
+          {(["7", "30", "90", "all"] as const).map((value) => (
+            <button
+              key={value}
+              className={range === value ? "active" : ""}
+              onClick={() => setRange(value)}
             >
-              <option value="7">Last 7 days</option>
-              <option value="30">Last 30 days</option>
-              <option value="90">Last 90 days</option>
-              <option value="all">All time</option>
-              <option value="custom">Custom date range</option>
-            </select>
-            {range === "custom" && (
-              <span className="dashboard-dates">
-                <input
-                  aria-label="Start date"
-                  type="date"
-                  value={startDate}
-                  onChange={(event) => setStartDate(event.target.value)}
-                />
-                <span>to</span>
-                <input
-                  aria-label="End date"
-                  type="date"
-                  value={endDate}
-                  min={startDate || undefined}
-                  onChange={(event) => setEndDate(event.target.value)}
-                />
-              </span>
-            )}
-          </div>
+              {value === "all" ? "All time" : `${value} days`}
+            </button>
+          ))}
+          <button
+            className={range === "custom" ? "active" : ""}
+            onClick={() => setRange("custom")}
+          >
+            Custom
+          </button>
         </div>
-        <div className="hero-orb">✓</div>
+        {range === "custom" && (
+          <span className="dashboard-dates">
+            <input
+              aria-label="Start date"
+              type="date"
+              value={startDate}
+              onChange={(event) => setStartDate(event.target.value)}
+            />
+            <span>to</span>
+            <input
+              aria-label="End date"
+              type="date"
+              value={endDate}
+              min={startDate || undefined}
+              onChange={(event) => setEndDate(event.target.value)}
+            />
+          </span>
+        )}
+        <span className="toolbar__note">Showing {rangeLabel.toLowerCase()}</span>
+      </div>
+      {error && (
+        <p className="inline-alert" role="alert">
+          <Icon name="alert" size={16} /> {error}
+        </p>
+      )}
+      <section className="queue-cards" aria-label="Needs your attention">
+        {queueItems.map((item) => (
+          <button
+            key={item.title}
+            className={`queue-card ${Number(item.value || 0) > 0 ? "has-work" : ""}`}
+            onClick={() => onNavigate(item.target)}
+          >
+            <span className="queue-card__icon">
+              <Icon name={item.icon} size={20} />
+            </span>
+            <span className="queue-card__text">
+              <strong>{count(item.value)}</strong>
+              <span>
+                {item.title} {item.text}
+              </span>
+            </span>
+            <span className="queue-card__action">
+              {item.action} <Icon name="chevron" size={14} />
+            </span>
+          </button>
+        ))}
       </section>
       <section className="metrics">
-        <Metric
-          label="Revenue"
-          value={`₹${revenue}`}
-          note={`${rangeLabel} captured payments`}
-          tone="coral"
-        />
-        <Metric
-          label="Coin sales"
-          value={String(live.coins_sold ?? 0)}
-          note="Captured payment coins"
-          tone="gold"
-        />
-        <Metric
-          label="Talk time"
-          value={formatTalkDuration(live.call_seconds)}
-          note="Connected call duration"
-          tone="violet"
-        />
-        <Metric
-          label="Host earnings"
-          value={`₹${earnings}`}
-          note="Recorded earnings"
-          tone="mint"
-        />
+        <Metric label="Revenue" value={rupees(live.revenue_paise)} note={`${rangeLabel} · captured payments`} tone="coral" icon="trend" />
+        <Metric label="Coins sold" value={count(live.coins_sold)} note="From captured payments" tone="gold" icon="coins" />
+        <Metric label="Talk time" value={formatTalkDuration(live.call_seconds)} note="Connected call duration" tone="violet" icon="clock" />
+        <Metric label="Host earnings" value={rupees(live.host_earnings_paise)} note="Recorded earnings" tone="mint" icon="wallet" />
         <Metric
           label="Paid to Hosts"
-          value={`₹${withdrawn}`}
-          note={`${live.withdrawals_completed ?? 0} completed withdrawal${Number(live.withdrawals_completed || 0) === 1 ? "" : "s"}`}
+          value={rupees(live.withdrawals_completed_paise)}
+          note={`${count(live.withdrawals_completed)} completed withdrawal${Number(live.withdrawals_completed || 0) === 1 ? "" : "s"}`}
           tone="violet"
+          icon="payouts"
         />
-        <Metric
-          label="New users"
-          value={String(live.new_users ?? 0)}
-          note={`${rangeLabel} registrations`}
-          tone="coral"
-        />
-        <Metric
-          label="Pending approvals"
-          value={String(pending)}
-          note="Hosts and withdrawals"
-          tone="gold"
-        />
-        <Metric
-          label="Active Hosts"
-          value={String(live.active_hosts ?? "…")}
-          note="Approved Host profiles"
-          tone="violet"
-        />
-        <Metric
-          label="Open reports"
-          value={String(live.safety_pending ?? "…")}
-          note="Reports needing review"
-          tone="mint"
-        />
+        <Metric label="New users" value={count(live.new_users)} note={`${rangeLabel} · sign-ups`} tone="coral" icon="users" />
+        <Metric label="Active Hosts" value={count(live.active_hosts)} note="Approved Host profiles" tone="violet" icon="hosts" />
+        <Metric label="Pending approvals" value={count(pending)} note="Hosts and withdrawals" tone="gold" icon="clock" />
       </section>
       <section className="panel live-presence-panel">
         <div className="presence-heading">
           <div>
-            <p className="eyebrow">RIGHT NOW</p>
-            <h2>Online members</h2>
-            <p>Active app sessions with a heartbeat in the last minute.</p>
+            <h2>
+              <span className="live-dot" aria-hidden="true" /> Online right now
+            </h2>
+            <p>Members with an active app session in the last minute.</p>
           </div>
           <div className="presence-refresh">
             {presence?.checked_at && (
@@ -860,103 +963,66 @@ function Overview({
               </span>
             )}
             <button
-              className="outline-button"
+              className="btn btn--ghost btn--sm"
               onClick={() => void refreshPresence()}
               disabled={presenceRefreshing}
             >
+              <Icon name="refresh" size={15} />
               {presenceRefreshing ? "Refreshing…" : "Refresh"}
             </button>
           </div>
         </div>
         {presenceError && (
-          <p className="presence-error" role="alert">
+          <p className="inline-alert" role="alert">
+            <Icon name="alert" size={16} />
             {presence
-              ? `Could not refresh live presence. Showing the last successful update. ${presenceError}`
+              ? `Could not refresh. Showing the last update. ${presenceError}`
               : presenceError}
           </p>
         )}
         {presence ? (
           <div className="presence-grid">
-            {onlineList(
-              "Hosts online",
-              "HOSTS",
-              presence.hosts,
-              presence.counts.hosts,
-              "Hosts",
-            )}
-            {onlineList(
-              "Male users online",
-              "MALE USERS",
-              presence.male_users,
-              presence.counts.male_users,
-              "Users",
-            )}
+            {onlineList("Hosts online", "HOSTS", presence.hosts, presence.counts.hosts, "Hosts")}
+            {onlineList("Male users online", "MALE USERS", presence.male_users, presence.counts.male_users, "Users")}
           </div>
         ) : (
-          !presenceError && (
-            <p className="presence-loading">Loading current online members…</p>
-          )
+          !presenceError && <p className="presence-loading">Loading online members…</p>
         )}
       </section>
-      <section className="panel queue-panel">
+      <section className="panel dashboard-visual">
         <div className="panel-heading">
           <div>
-            <p className="eyebrow">PRIORITY QUEUE</p>
-            <h2>Needs your attention</h2>
+            <h2>Revenue and Host earnings</h2>
+            <p>{rangeLabel}</p>
           </div>
-          <button className="text-button" onClick={() => onNavigate("Hosts")}>
-            View all
+          <button className="btn btn--ghost btn--sm" onClick={() => onNavigate("Performance")}>
+            Open reports <Icon name="chevron" size={14} />
           </button>
-        </div>
-        {queue.map(([title, description, action, target], index) => (
-          <div className="queue-row" key={title}>
-            <span className={`queue-index i-${index + 1}`}>0{index + 1}</span>
-            <div>
-              <h3>{title}</h3>
-              <p>{description}</p>
-            </div>
-            <button
-              className="outline-button"
-              onClick={() => onNavigate(target)}
-            >
-              {action} →
-            </button>
-          </div>
-        ))}
-      </section>
-      <section className="panel dashboard-visual">
-        <div>
-          <p className="eyebrow">PERIOD SNAPSHOT</p>
-          <h2>Revenue and Host earnings</h2>
         </div>
         <div className="snapshot-bars">
           <p>
             <span>Captured revenue</span>
-            <b>₹{revenue}</b>
+            <b>{rupees(live.revenue_paise)}</b>
             <i>
-              <em
-                style={{ width: `${Math.max(5, (revenue / paid) * 100)}%` }}
-              />
+              <em style={{ width: `${Math.max(4, (revenue / paid) * 100)}%` }} />
             </i>
           </p>
           <p>
             <span>Host earnings</span>
-            <b>₹{earnings}</b>
+            <b>{rupees(live.host_earnings_paise)}</b>
             <i>
-              <em
-                style={{ width: `${Math.max(5, (earnings / paid) * 100)}%` }}
-              />
+              <em className="alt" style={{ width: `${Math.max(4, (earnings / paid) * 100)}%` }} />
+            </i>
+          </p>
+          <p>
+            <span>Paid out to Hosts</span>
+            <b>{rupees(live.withdrawals_completed_paise)}</b>
+            <i>
+              <em className="alt2" style={{ width: `${Math.max(4, (withdrawn / paid) * 100)}%` }} />
             </i>
           </p>
         </div>
-        <button
-          className="outline-button"
-          onClick={() => onNavigate("Performance")}
-        >
-          Open report center →
-        </button>
       </section>
-      {error && <p className="login-message">{error}</p>}
     </div>
   );
 }
@@ -1125,42 +1191,66 @@ function AdminAccess({ session }: { session: Session }) {
   useEffect(() => {
     void load();
   }, []);
+  const toast = useToast();
+  const confirm = useConfirm();
+  /** Saves role, page access and active state together, so one never resets another. */
   const assign = async (
     userId: string,
     role: "finance_admin" | "moderator" | "support",
+    pageAccess: Section[],
+    active: boolean,
+    success = "Staff access updated.",
   ) => {
     setSaving(userId);
-    setMessage("");
     try {
       const data = await call("assign_admin_role", {
         user_id: userId,
         role,
-        active: true,
+        active,
+        page_access: pageAccess,
       });
       setAccounts(data.accounts || []);
-      setMessage("Admin role updated and recorded in the audit log.");
+      toast.success(success);
     } catch (error) {
-      setMessage(
+      toast.error(
         error instanceof Error ? error.message : "Unable to update the role.",
       );
     } finally {
       setSaving(null);
     }
   };
+  const setActive = async (account: AdminAccount, active: boolean) => {
+    if (!account.role || account.role === "super_admin") return;
+    if (!active) {
+      const answer = await confirm({
+        title: `Turn off access for ${account.email}?`,
+        message: "They are signed out of the admin portal and cannot sign in until you turn access back on.",
+        confirmLabel: "Turn off access",
+        tone: "danger",
+      });
+      if (!answer.confirmed) return;
+    }
+    await assign(
+      account.id,
+      account.role,
+      account.page_access?.length ? account.page_access : rolePages[account.role],
+      active,
+      active ? "Access turned on." : "Access turned off.",
+    );
+  };
   const resetPassword = async (userId: string, password: string) => {
     setSaving(userId);
-    setMessage("");
     try {
       await call("reset_staff_password", { user_id: userId, password });
-      setMessage(
-        "Staff password reset successfully. Share it privately with that staff member.",
-      );
+      toast.success("Password reset. Share it privately with that staff member.");
+      return true;
     } catch (error) {
-      setMessage(
+      toast.error(
         error instanceof Error
           ? error.message
           : "Unable to reset the staff password.",
       );
+      return false;
     } finally {
       setSaving(null);
     }
@@ -1181,11 +1271,9 @@ function AdminAccess({ session }: { session: Session }) {
       setNewPassword("");
       setNewRole("support");
       setNewPages(rolePages.support);
-      setMessage(
-        "Staff admin created. Share the temporary password privately.",
-      );
+      toast.success("Staff admin created. Share the temporary password privately.");
     } catch (error) {
-      setMessage(
+      toast.error(
         error instanceof Error
           ? error.message
           : "Unable to create the staff account.",
@@ -1291,6 +1379,11 @@ function AdminAccess({ session }: { session: Session }) {
             ))}
           </fieldset>
         </form>
+        {message && (
+          <p className="inline-alert" role="alert">
+            <Icon name="alert" size={16} /> {message}
+          </p>
+        )}
         {loading ? (
           <PortalLoader label="Loading staff access" compact />
         ) : (
@@ -1300,16 +1393,20 @@ function AdminAccess({ session }: { session: Session }) {
                 key={account.id}
                 account={account}
                 saving={saving === account.id}
-                onAssign={assign}
-                onResetPassword={resetPassword}
+                onAssign={(role, pages) =>
+                  void assign(
+                    account.id,
+                    role,
+                    pages,
+                    true,
+                    account.active ? "Role and page access updated." : "Access approved.",
+                  )
+                }
+                onSetActive={(active) => void setActive(account, active)}
+                onResetPassword={(password) => resetPassword(account.id, password)}
               />
             ))}
           </div>
-        )}
-        {message && (
-          <p className="admin-message" role="status">
-            {message}
-          </p>
         )}
       </div>
     </div>
@@ -1319,89 +1416,153 @@ function AdminAccountRow({
   account,
   saving,
   onAssign,
+  onSetActive,
   onResetPassword,
 }: {
   account: AdminAccount;
   saving: boolean;
-  onAssign: (
-    userId: string,
-    role: "finance_admin" | "moderator" | "support",
-  ) => void;
-  onResetPassword: (userId: string, password: string) => void;
+  onAssign: (role: "finance_admin" | "moderator" | "support", pages: Section[]) => void;
+  onSetActive: (active: boolean) => void;
+  onResetPassword: (password: string) => Promise<boolean>;
 }) {
-  const [role, setRole] = useState<"finance_admin" | "moderator" | "support">(
-    account.role && account.role !== "super_admin" ? account.role : "support",
+  type StaffRole = "finance_admin" | "moderator" | "support";
+  const isSuperAdmin = account.role === "super_admin";
+  const startingRole: StaffRole =
+    account.role && account.role !== "super_admin" ? account.role : "support";
+  const [role, setRole] = useState<StaffRole>(startingRole);
+  const [pages, setPages] = useState<Section[]>(
+    account.page_access?.length ? account.page_access : rolePages[startingRole],
   );
+  const [password, setPassword] = useState("");
+  const [expanded, setExpanded] = useState(false);
   useEffect(() => {
     if (account.role && account.role !== "super_admin") setRole(account.role);
-  }, [account.role]);
-  const isSuperAdmin = account.role === "super_admin";
-  const [password, setPassword] = useState("");
+    setPages(
+      account.page_access?.length
+        ? account.page_access
+        : account.role && account.role !== "super_admin"
+          ? rolePages[account.role]
+          : rolePages.support,
+    );
+  }, [account.role, account.page_access]);
+  const changeRole = (next: StaffRole) => {
+    setRole(next);
+    setPages(rolePages[next]);
+  };
+  const togglePage = (page: Section) =>
+    setPages((current) =>
+      current.includes(page)
+        ? current.filter((value) => value !== page)
+        : [...current, page],
+    );
+  const status = isSuperAdmin
+    ? { label: "Super Admin", tone: "info" }
+    : !account.role
+      ? { label: "Awaiting approval", tone: "warning" }
+      : account.active
+        ? { label: "Active", tone: "success" }
+        : { label: "Access off", tone: "muted" };
   return (
-    <article className="admin-account-row">
-      <div>
-        <strong>{account.email || "No email"}</strong>
-        <span>
-          {account.email_confirmed_at
-            ? "Email confirmed"
-            : "Email confirmation pending"}
-        </span>
+    <article className={`admin-account-row ${expanded ? "is-open" : ""}`}>
+      <div className="admin-account-row__summary">
+        <Avatar name={account.email || "?"} size={38} />
+        <div>
+          <strong>{account.email || "No email"}</strong>
+          <span>
+            {isSuperAdmin
+              ? "Full access to every page"
+              : `${account.role ? account.role.replace("_", " ") : "No role yet"} · ${
+                  (account.page_access?.length || 0) > 0
+                    ? `${account.page_access.length} pages`
+                    : "default pages"
+                }`}
+            {!account.email_confirmed_at && " · email not confirmed"}
+          </span>
+        </div>
+        <StatusPill status={status.label} tone={status.tone} />
+        {!isSuperAdmin && (
+          <button
+            className="btn btn--ghost btn--sm"
+            onClick={() => setExpanded((open) => !open)}
+            aria-expanded={expanded}
+          >
+            {expanded ? "Close" : "Manage"}
+          </button>
+        )}
       </div>
-      <span
-        className={`role-status ${isSuperAdmin ? "super" : account.active ? "active" : "pending"}`}
-      >
-        {isSuperAdmin
-          ? "Super Admin"
-          : account.active
-            ? account.role?.replace("_", " ")
-            : "Pending review"}
-      </span>
-      {isSuperAdmin ? (
-        <span className="role-locked">Full access</span>
-      ) : (
-        <div className="role-action">
-          <select
-            value={role}
-            onChange={(event) =>
-              setRole(
-                event.target.value as "finance_admin" | "moderator" | "support",
-              )
-            }
-            disabled={saving}
-          >
-            <option value="finance_admin">Finance Admin</option>
-            <option value="moderator">Moderator</option>
-            <option value="support">Support</option>
-          </select>
-          <button
-            className="primary-button"
-            onClick={() => onAssign(account.id, role)}
-            disabled={saving || !account.email_confirmed_at}
-          >
-            {saving
-              ? "Saving…"
-              : account.active
-                ? "Update role"
-                : "Approve access"}
-          </button>
-          <input
-            value={password}
-            onChange={(event) => setPassword(event.target.value)}
-            type="password"
-            minLength={8}
-            placeholder="New staff password"
-            disabled={saving}
-          />
-          <button
-            className="outline-button"
-            onClick={() => {
-              onResetPassword(account.id, password);
-              setPassword("");
-            }}
-            disabled={saving || password.length < 8}
-          >
-            Reset password
-          </button>
+      {!isSuperAdmin && expanded && (
+        <div className="admin-account-row__editor">
+          <div className="role-action">
+            <label className="field">
+              <span>Role</span>
+              <select
+                value={role}
+                onChange={(event) => changeRole(event.target.value as StaffRole)}
+                disabled={saving}
+              >
+                <option value="finance_admin">Finance Admin</option>
+                <option value="moderator">Moderator</option>
+                <option value="support">Support</option>
+              </select>
+            </label>
+            <fieldset className="page-access-picker">
+              <legend>Pages this person can open</legend>
+              {rolePages[role].map((page) => (
+                <label key={page}>
+                  <input
+                    type="checkbox"
+                    checked={pages.includes(page)}
+                    onChange={() => togglePage(page)}
+                    disabled={saving}
+                  />
+                  {page}
+                </label>
+              ))}
+            </fieldset>
+            <div className="role-action__buttons">
+              <button
+                className="btn btn--primary btn--sm"
+                onClick={() => onAssign(role, pages.filter((page) => rolePages[role].includes(page)))}
+                disabled={saving || !account.email_confirmed_at || !pages.length}
+              >
+                {saving ? "Saving…" : account.active ? "Save role and pages" : "Approve access"}
+              </button>
+              {account.role && (
+                <button
+                  className={`btn btn--sm ${account.active ? "btn--danger" : "btn--ghost"}`}
+                  onClick={() => onSetActive(!account.active)}
+                  disabled={saving}
+                >
+                  {account.active ? "Turn off access" : "Turn access back on"}
+                </button>
+              )}
+            </div>
+          </div>
+          <div className="password-reset">
+            <label className="field">
+              <span>Reset password</span>
+              <input
+                value={password}
+                onChange={(event) => setPassword(event.target.value)}
+                type="password"
+                minLength={8}
+                placeholder="New password, at least 8 characters"
+                disabled={saving}
+                autoComplete="new-password"
+              />
+            </label>
+            <button
+              className="btn btn--ghost btn--sm"
+              onClick={() =>
+                void onResetPassword(password).then((done) => {
+                  if (done) setPassword("");
+                })
+              }
+              disabled={saving || password.length < 8}
+            >
+              Reset password
+            </button>
+          </div>
         </div>
       )}
     </article>
@@ -1426,6 +1587,7 @@ function SpecialOffers({ session }: { session: Session }) {
   const [standardCoins, setStandardCoins] = useState("");
   const [standardPrice, setStandardPrice] = useState("");
   const standardEditorRef = useRef<HTMLFormElement>(null);
+  const toast = useToast();
   const load = async () => {
     setLoading(true);
     setMessage("");
@@ -1512,16 +1674,8 @@ function SpecialOffers({ session }: { session: Session }) {
     setCoins(String(item.coins || ""));
     setBonus(String(item.bonus_coins || 0));
     setPrice(String(Number(item.price_paise || 0) / 100));
-    setFrom(
-      typeof item.available_from === "string"
-        ? item.available_from.slice(0, 16)
-        : "",
-    );
-    setUntil(
-      typeof item.available_until === "string"
-        ? item.available_until.slice(0, 16)
-        : "",
-    );
+    setFrom(toLocalInput(item.available_from));
+    setUntil(toLocalInput(item.available_until));
     setActive(Boolean(item.active));
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
@@ -1536,15 +1690,16 @@ function SpecialOffers({ session }: { session: Session }) {
         bonus_coins: Number(bonus),
         price_paise: Math.round(Number(price) * 100),
         special_label: label,
-        available_from: from || null,
-        available_until: until || null,
+        // datetime-local has no time zone; send the admin's local time as UTC.
+        available_from: fromLocalInput(from),
+        available_until: fromLocalInput(until),
         active,
       });
       await load();
       reset();
-      setMessage(editing ? "Special offer updated." : "Special offer created.");
+      toast.success(editing ? "Special offer updated." : "Special offer created.");
     } catch (cause) {
-      setMessage(
+      toast.error(
         cause instanceof Error ? cause.message : "Unable to save offer.",
       );
     } finally {
@@ -1567,7 +1722,7 @@ function SpecialOffers({ session }: { session: Session }) {
       Math.round((pricePaise * STANDARD_COINS_PER_RUPEE) / 100) ===
         coinsValue;
     if (!isValid) {
-      setMessage("Enter a whole coin amount and a valid price.");
+      toast.error("Enter a whole coin amount and a valid price.");
       return;
     }
     const wasEditing = Boolean(editingStandard);
@@ -1587,9 +1742,9 @@ function SpecialOffers({ session }: { session: Session }) {
       const result = await adminRequest(session, "list_coin_packs");
       setPacks(result.items || []);
       resetStandard();
-      setMessage(wasEditing ? "Normal pack updated." : "Normal pack created.");
+      toast.success(wasEditing ? "Normal pack updated." : "Normal pack created.");
     } catch (cause) {
-      setMessage(
+      toast.error(
         saved
           ? "Pack saved, but the list could not be refreshed. Reload to confirm the catalog."
           : cause instanceof Error
@@ -1609,8 +1764,9 @@ function SpecialOffers({ session }: { session: Session }) {
         active: !item.active,
       });
       await load();
+      toast.success(item.active ? "Pack paused. Members no longer see it." : "Pack is live in the wallet.");
     } catch (cause) {
-      setMessage(
+      toast.error(
         cause instanceof Error ? cause.message : "Unable to update offer.",
       );
     } finally {
@@ -1630,7 +1786,10 @@ function SpecialOffers({ session }: { session: Session }) {
             Aasai Talk wallet.
           </p>
         </div>
-        <span>{special.filter((item) => item.active).length} live offers</span>
+        <span className="offer-intro__count">
+          {special.filter((item) => item.active).length} live offer
+          {special.filter((item) => item.active).length === 1 ? "" : "s"}
+        </span>
       </section>
       <section className="panel offer-editor">
         <div className="panel-heading">
@@ -1696,7 +1855,7 @@ function SpecialOffers({ session }: { session: Session }) {
           </label>
           <label>
             <span>
-              Available from <small>Optional</small>
+              Available from <small>Optional · your local time</small>
             </span>
             <input
               value={from}
@@ -1741,15 +1900,13 @@ function SpecialOffers({ session }: { session: Session }) {
             {special.map((item) => (
               <article className="panel offer-card" key={String(item.id)}>
                 <div>
-                  <p className="eyebrow">
-                    {item.active ? "LIVE OFFER" : "PAUSED OFFER"}
-                  </p>
+                  <StatusPill status={item.active ? "live" : "paused"} label={item.active ? "Live" : "Paused"} />
                   <h3>{String(item.special_label || "Special offer")}</h3>
                   <strong>
                     {Number(item.coins || 0).toLocaleString("en-IN")} +{" "}
                     {Number(item.bonus_coins || 0).toLocaleString("en-IN")}
                   </strong>
-                  <span>coins · ₹{Number(item.price_paise || 0) / 100}</span>
+                  <span>coins · {rupees(item.price_paise)}</span>
                 </div>
                 <small>
                   {item.available_from || item.available_until
@@ -1864,9 +2021,10 @@ function SpecialOffers({ session }: { session: Session }) {
             )}
             {regular.map((item) => (
               <div className="regular-pack-row" key={String(item.id)}>
-                <span>
-                  {Number(item.coins || 0).toLocaleString("en-IN")} coins · ₹
-                  {Number(item.price_paise || 0) / 100}
+                <span className="regular-pack-row__name">
+                  <strong>{count(item.coins)} coins</strong>
+                  <span>{rupees(item.price_paise)}</span>
+                  <StatusPill status={item.active ? "active" : "inactive"} label={item.active ? "Active" : "Inactive"} />
                 </span>
                 <div className="regular-pack-actions">
                   <button
@@ -1890,8 +2048,8 @@ function SpecialOffers({ session }: { session: Session }) {
         </>
       )}
       {message && (
-        <p className="admin-message" role="status">
-          {message}
+        <p className="inline-alert" role="alert">
+          <Icon name="alert" size={16} /> {message}
         </p>
       )}
     </div>
@@ -1998,7 +2156,7 @@ function PerformanceReports({ session }: { session: Session }) {
           ["Active Hosts", summary.active_hosts, "Hosts with calls"],
           [
             "Host earnings",
-            `₹${Number(summary.host_earnings_paise || 0) / 100}`,
+            rupees(summary.host_earnings_paise),
             "Earnings from call ledger",
           ],
           ["Talk time", formatTalkDuration(summary.call_seconds), "Actual call duration"],
@@ -2006,7 +2164,7 @@ function PerformanceReports({ session }: { session: Session }) {
       : view === "Users"
         ? [
             ["Active users", summary.active_users, "Users who made calls"],
-            ["Coins spent", summary.user_spent_coins, "Coins spent in calls"],
+            ["Coins spent", count(summary.user_spent_coins), "Coins spent in calls"],
             [
               "Audio / video",
               `${summary.audio_calls || 0} / ${summary.video_calls || 0}`,
@@ -2018,7 +2176,7 @@ function PerformanceReports({ session }: { session: Session }) {
               [
                 "Captured payments",
                 summary.payments_captured,
-                "Successful Razorpay payments",
+                "Successful Cashfree payments",
               ],
               [
                 "Failed payments",
@@ -2027,7 +2185,7 @@ function PerformanceReports({ session }: { session: Session }) {
               ],
               [
                 "Revenue",
-                `₹${Number(summary.payment_revenue_paise || 0) / 100}`,
+                rupees(summary.payment_revenue_paise),
                 "Captured value",
               ],
             ]
@@ -2062,13 +2220,13 @@ function PerformanceReports({ session }: { session: Session }) {
                 ],
                 [
                   "Payment revenue",
-                  `₹${Number(summary.payment_revenue_paise || 0) / 100}`,
+                  rupees(summary.payment_revenue_paise),
                   `${summary.payments_captured || 0} captured · ${summary.payments_failed || 0} failed`,
                 ],
                 [
                   "Payout workload",
                   `${summary.payouts_pending || 0} pending`,
-                  `₹${Number(summary.payouts_pending_paise || 0) / 100} awaiting action`,
+                  `${rupees(summary.payouts_pending_paise)} awaiting action`,
                 ],
               ];
   const table = (title: string, caption: string, content: ReactNode) => (
@@ -2133,7 +2291,7 @@ function PerformanceReports({ session }: { session: Session }) {
               <small>{String(item.phone)}</small>
             </div>
             <b>{formatTalkDuration(item.talk_seconds)}</b>
-            <b>₹{Number(item.earned_paise || 0) / 100}</b>
+            <b>{rupees(item.earned_paise)}</b>
             <span>
               {Number(item.calls || 0)} calls · {Number(item.audio_calls || 0)}{" "}
               audio · {Number(item.video_calls || 0)} video
@@ -2156,7 +2314,7 @@ function PerformanceReports({ session }: { session: Session }) {
               <small>{String(item.phone)}</small>
             </div>
             <b>{formatTalkDuration(item.talk_seconds)}</b>
-            <b>{Number(item.spent_coins || 0)} coins</b>
+            <b>{count(item.spent_coins)} coins</b>
             <span>
               {Number(item.calls || 0)} calls · {Number(item.audio_calls || 0)}{" "}
               audio · {Number(item.video_calls || 0)} video
@@ -2170,7 +2328,7 @@ function PerformanceReports({ session }: { session: Session }) {
   else if (view === "Payments")
     reportContent = table(
       "Payment reconciliation",
-      "Latest Razorpay orders in the selected period",
+      "Latest Cashfree orders in the selected period",
       payments.length ? (
         payments.map((item) => (
           <article key={String(item.id)}>
@@ -2182,7 +2340,7 @@ function PerformanceReports({ session }: { session: Session }) {
               </small>
             </div>
             <b>{Number(item.coins || 0)} coins</b>
-            <b>₹{Number(item.amount_paise || 0) / 100}</b>
+            <b>{rupees(item.amount_paise)}</b>
             <span>
               <em
                 className={`report-status ${String(item.status || "").toLowerCase()}`}
@@ -2248,10 +2406,10 @@ function PerformanceReports({ session }: { session: Session }) {
         </article>
         <article className="panel">
           <p className="eyebrow">MONEY MOVEMENT</p>
-          <h2>₹{Number(summary.payment_revenue_paise || 0) / 100} received</h2>
+          <h2>{rupees(summary.payment_revenue_paise)} received</h2>
           <p>
-            ₹{Number(summary.host_earnings_paise || 0) / 100} Host earnings · ₹
-            {Number(summary.payouts_completed_paise || 0) / 100} paid out
+            {rupees(summary.host_earnings_paise)} Host earnings ·{" "}
+            {rupees(summary.payouts_completed_paise)} paid out
           </p>
         </article>
         <article className="panel">
@@ -2266,15 +2424,7 @@ function PerformanceReports({ session }: { session: Session }) {
     );
   return (
     <div className="report-center">
-      <section className="report-hero">
-        <div>
-          <p className="eyebrow accent">REPORT CENTER</p>
-          <h2>See the story behind your operations.</h2>
-          <p>
-            Choose a report, then use the period selector to review live Aasai
-            Talk activity.
-          </p>
-        </div>
+      <section className="toolbar report-hero">
         <div className="report-period">
           <select
             value={range}
@@ -2286,6 +2436,7 @@ function PerformanceReports({ session }: { session: Session }) {
             <option value="all">All time</option>
             <option value="custom">Custom dates</option>
           </select>
+          <span className="toolbar__note">Choose a report below</span>
           {range === "custom" && (
             <>
               <input
@@ -2356,7 +2507,11 @@ function PerformanceReports({ session }: { session: Session }) {
           {reportContent}
         </>
       )}
-      {error && <p className="login-message">{error}</p>}
+      {error && (
+        <p className="inline-alert" role="alert">
+          <Icon name="alert" size={16} /> {error}
+        </p>
+      )}
     </div>
   );
 }
@@ -2365,15 +2520,24 @@ function Metric({
   value,
   note,
   tone,
+  icon,
 }: {
   label: string;
   value: string;
   note: string;
   tone: string;
+  icon?: string;
 }) {
   return (
     <article className={`metric ${tone}`}>
-      <p>{label}</p>
+      <p>
+        {icon && (
+          <span className="metric__icon">
+            <Icon name={icon} size={16} />
+          </span>
+        )}
+        {label}
+      </p>
       <strong>{value}</strong>
       <span>{note}</span>
     </article>
@@ -2618,10 +2782,7 @@ function RecordDetails({
             ],
             ["Duration", formatTalkDuration(item.duration_seconds)],
             ["User coins spent", `${Number(item.coins_spent || 0)} coins`],
-            [
-              "Host earnings",
-              `₹${Number(item.host_earnings_paise || 0) / 100}`,
-            ],
+            ["Host earnings", rupees(item.host_earnings_paise)],
             ["Call requested", formatDateTime(String(item.created_at || ""))],
           ]
       : isDeletionRequest
@@ -2647,6 +2808,7 @@ function RecordDetails({
             ["Submitted", formatDateTime(String(item.created_at || ""))],
           ]
         : [
+            ["#Profile", null],
             ["Mobile", profile.phone || item.phone || item.host_phone],
             ["Name", profile.display_name],
             ["Username", profile.username],
@@ -2676,6 +2838,7 @@ function RecordDetails({
           ];
   if (section === "Hosts")
     rows.push(
+      ["#Availability and calls", null],
       [
         "Host availability",
         item.is_online ? "Online · accepting calls" : "Offline · not accepting calls",
@@ -2696,6 +2859,7 @@ function RecordDetails({
           ? formatDateTime(String(item.last_seen_at))
           : "No recent activity recorded",
       ],
+      ["#Application and documents", null],
       ["Host application", item.status],
       ["New lead", item.is_new ? "Joined within the last 24 hours" : "No"],
       ["Submitted", formatDateTime(String(item.submitted_at || ""))],
@@ -2749,9 +2913,10 @@ function RecordDetails({
   }
   if (section === "Payments")
     rows.push(
+      ["#Payment", null],
       ["Payment status", paymentStatus(item).label],
       ["Coins", item.coins],
-      ["Amount", `₹${Number(item.amount_paise || 0) / 100}`],
+      ["Amount", rupees(item.amount_paise)],
       ["Cashfree order", item.provider_order_id],
       ["Cashfree payment reference", item.provider_payment_id || "Not recorded"],
       ["Payment captured at", formatDateTime(String(item.captured_at || ""))],
@@ -2765,6 +2930,7 @@ function RecordDetails({
   if (section === "Payouts" || section === "Hosts") {
     const method = account.payout_method === "upi" ? "UPI ID" : "Bank account";
     rows.push(
+      ["#Payout destination", null],
       ["Payout method", method],
       ["Account holder", account.account_holder_name || "Not saved"],
     );
@@ -2779,6 +2945,12 @@ function RecordDetails({
   }
   if (section === "Payouts")
     rows.push(
+      ["#Payout record", null],
+      ["Amount", rupees(item.amount_paise)],
+      ["Requested", formatDateTime(String(item.created_at || ""))],
+      ["Review due", formatDateTime(String(item.review_due_at || ""))],
+      ["Host total paid", rupees(item.total_withdrawn_paise)],
+      ["Host available balance", rupees(item.available_earnings_paise)],
       ["Payment reference / UTR", item.payout_reference || "Not recorded"],
       ["Internal payment note", item.review_note || "Not recorded"],
       [
@@ -2790,6 +2962,7 @@ function RecordDetails({
     );
   if (section === "Users")
     rows.push(
+      ["#Activity", null],
       ["Member type", item.is_host ? "Host" : profile.gender],
       [
         "Online status",
@@ -2846,6 +3019,7 @@ function RecordDetails({
         ? (item.compliance as Record<string, unknown>)
         : {};
     rows.push(
+      ["#Verification", null],
       [
         "PAN verification",
         compliance.pan_verified
@@ -2862,6 +3036,7 @@ function RecordDetails({
   }
   if (section === "Support")
     rows.push(
+      ["#Ticket", null],
       ["Subject", item.subject],
       ["Category", item.category],
       ["Status", String(item.status || "").replaceAll("_", " ")],
@@ -2869,6 +3044,16 @@ function RecordDetails({
       ["Last updated", formatDateTime(String(item.updated_at || ""))],
       ["Resolved", formatDateTime(String(item.resolved_at || ""))],
     );
+  // On money and ticket pages the record itself matters most; the member's
+  // profile moves to the end.
+  if (section === "Payments" || section === "Payouts" || section === "Support") {
+    const start = rows.findIndex(([label]) => label === "#Profile");
+    if (start >= 0) {
+      let end = rows.findIndex(([label], i) => i > start && label.startsWith("#"));
+      if (end < 0) end = rows.length;
+      rows.push(...rows.splice(start, end - start));
+    }
+  }
   const avatar =
     typeof application.photo_preview_url === "string"
       ? application.photo_preview_url
@@ -2891,12 +3076,18 @@ function RecordDetails({
       <div className="detail-card">
         {avatar && <img src={avatar} alt="Profile" />}
         <dl>
-          {rows.map(([label, value]) => (
-            <div key={label}>
-              <dt>{label}</dt>
-              <dd>{String(value || "—")}</dd>
-            </div>
-          ))}
+          {rows.map(([label, value]) =>
+            label.startsWith("#") ? (
+              <h3 className="detail-group" key={label}>
+                {label.slice(1)}
+              </h3>
+            ) : (
+              <div key={label}>
+                <dt>{label}</dt>
+                <dd>{String(value || "—")}</dd>
+              </div>
+            ),
+          )}
         </dl>
         {isReport && (
           <div className="moderation-timeline">
@@ -2971,7 +3162,6 @@ function LiveWorkspace({
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
   const [saving, setSaving] = useState<string | null>(null);
   const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");
   const [localSearch, setLocalSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
   const [memberTypeFilter, setMemberTypeFilter] = useState("all");
@@ -2995,6 +3185,8 @@ function LiveWorkspace({
   > | null>(null);
   const [hostEditTarget, setHostEditTarget] = useState<Record<string, unknown> | null>(null);
   const [creatingInstagramHost, setCreatingInstagramHost] = useState(false);
+  const toast = useToast();
+  const confirm = useConfirm();
   const load = async (initial = false, loadOlderCalls = false) => {
     if (initial || !hasLoaded) setLoading(true);
     else setRefreshing(true);
@@ -3045,6 +3237,7 @@ function LiveWorkspace({
       setRefreshing(false);
     }
   };
+  /** Runs an admin action, refreshes the list and reports the result. */
   const act = async (
     action: string,
     item: Record<string, unknown>,
@@ -3053,20 +3246,38 @@ function LiveWorkspace({
   ) => {
     const id = String(item.id || item.phone || "");
     setSaving(id);
-    setError("");
-    setNotice("");
     try {
       await adminRequest(session, action, payload);
+      toast.success(success);
       await load();
-      setNotice(success);
+      return true;
     } catch (cause) {
-      setError(
+      toast.error(
         cause instanceof Error ? cause.message : "Unable to save the action.",
       );
+      return false;
     } finally {
       setSaving(null);
     }
   };
+  /** Asks first, then runs the action. A written note is sent as `note`. */
+  const confirmAct = async (
+    options: ConfirmOptions,
+    action: string,
+    item: Record<string, unknown>,
+    payload: Record<string, unknown>,
+    success?: string,
+  ) => {
+    const answer = await confirm(options);
+    if (!answer.confirmed) return false;
+    return act(
+      action,
+      item,
+      options.note ? { ...payload, note: answer.note } : payload,
+      success,
+    );
+  };
+  const who = (item: Record<string, unknown>) => title(item);
   const viewDocument = async (
     item: Record<string, unknown>,
     kind: "aadhaar" | "pan",
@@ -3084,7 +3295,7 @@ function LiveWorkspace({
       else window.location.assign(String(data.url));
     } catch (cause) {
       documentWindow?.close();
-      setError(
+      toast.error(
         cause instanceof Error ? cause.message : "Unable to open the document.",
       );
     } finally {
@@ -3330,7 +3541,17 @@ function LiveWorkspace({
             <button
               className="host-action host-action--approve"
               onClick={() =>
-                void act("review_host", item, { id, status: "approved" })
+                void confirmAct(
+                  {
+                    title: `Approve ${who(item)} as a Host?`,
+                    message: "They will appear to members and can start receiving calls.",
+                    confirmLabel: "Approve Host",
+                  },
+                  "review_host",
+                  item,
+                  { id, status: "approved" },
+                  "Host approved.",
+                )
               }
               disabled={disabled}
             >
@@ -3339,7 +3560,18 @@ function LiveWorkspace({
             <button
               className="host-action host-action--reject"
               onClick={() =>
-                void act("review_host", item, { id, status: "rejected" })
+                void confirmAct(
+                  {
+                    title: `Reject ${who(item)}'s Host application?`,
+                    message: "They will not become a Host. You can set them up again later.",
+                    confirmLabel: "Reject application",
+                    tone: "danger",
+                  },
+                  "review_host",
+                  item,
+                  { id, status: "rejected" },
+                  "Host application rejected.",
+                )
               }
               disabled={disabled}
             >
@@ -3376,7 +3608,18 @@ function LiveWorkspace({
             <button
               className="host-action host-action--delete"
               onClick={() =>
-                void act("review_host", item, { id, status: "archived" })
+                void confirmAct(
+                  {
+                    title: `Delete ${who(item)} as a Host?`,
+                    message: "They are removed from Explore and can no longer receive calls. You can restore them later.",
+                    confirmLabel: "Delete Host",
+                    tone: "danger",
+                  },
+                  "review_host",
+                  item,
+                  { id, status: "archived" },
+                  "Host deleted.",
+                )
               }
               disabled={disabled}
             >
@@ -3422,7 +3665,18 @@ function LiveWorkspace({
             <button
               className="host-action host-action--inactive"
               onClick={() =>
-                void act("review_host", item, { id, status: "inactive" })
+                void confirmAct(
+                  {
+                    title: `Make ${who(item)} inactive?`,
+                    message: "They are hidden from members and cannot receive calls until you activate them again.",
+                    confirmLabel: "Make inactive",
+                    tone: "danger",
+                  },
+                  "review_host",
+                  item,
+                  { id, status: "inactive" },
+                  "Host made inactive.",
+                )
               }
               disabled={disabled}
             >
@@ -3431,7 +3685,18 @@ function LiveWorkspace({
             <button
               className="host-action host-action--delete"
               onClick={() =>
-                void act("review_host", item, { id, status: "archived" })
+                void confirmAct(
+                  {
+                    title: `Delete ${who(item)} as a Host?`,
+                    message: "They are removed from Explore and can no longer receive calls. You can restore them later.",
+                    confirmLabel: "Delete Host",
+                    tone: "danger",
+                  },
+                  "review_host",
+                  item,
+                  { id, status: "archived" },
+                  "Host deleted.",
+                )
               }
               disabled={disabled}
             >
@@ -3444,7 +3709,18 @@ function LiveWorkspace({
           <button
             className="host-action host-action--inactive"
             onClick={() =>
-              void act("review_host", item, { id, status: "inactive" })
+              void confirmAct(
+                {
+                  title: `Make ${who(item)} inactive?`,
+                  message: "They are hidden from members and cannot receive calls until you activate them again.",
+                  confirmLabel: "Make inactive",
+                  tone: "danger",
+                },
+                "review_host",
+                item,
+                { id, status: "inactive" },
+                "Host made inactive.",
+              )
             }
             disabled={disabled}
           >
@@ -3453,7 +3729,18 @@ function LiveWorkspace({
           <button
             className="host-action host-action--delete"
             onClick={() =>
-              void act("review_host", item, { id, status: "archived" })
+              void confirmAct(
+                {
+                  title: `Delete ${who(item)} as a Host?`,
+                  message: "They are removed from Explore and can no longer receive calls. You can restore them later.",
+                  confirmLabel: "Delete Host",
+                  tone: "danger",
+                },
+                "review_host",
+                item,
+                { id, status: "archived" },
+                "Host deleted.",
+              )
             }
             disabled={disabled}
           >
@@ -3525,10 +3812,18 @@ function LiveWorkspace({
             </button>
             <button
               onClick={() =>
-                void act("set_user_status", item, {
-                  phone: item.phone,
-                  status: "archived",
-                })
+                void confirmAct(
+                  {
+                    title: `Delete ${who(item)}'s account?`,
+                    message: "Their account is locked and hidden. You can restore it later from this page.",
+                    confirmLabel: "Delete user",
+                    tone: "danger",
+                  },
+                  "set_user_status",
+                  item,
+                  { phone: item.phone, status: "archived" },
+                  "User deleted.",
+                )
               }
               disabled={disabled}
             >
@@ -3540,10 +3835,18 @@ function LiveWorkspace({
         <div className="record-actions">
           <button
             onClick={() =>
-              void act("set_user_status", item, {
-                phone: item.phone,
-                status: "inactive",
-              })
+              void confirmAct(
+                {
+                  title: `Make ${who(item)} inactive?`,
+                  message: "They are signed out of the app and cannot use it until you activate them again.",
+                  confirmLabel: "Make inactive",
+                  tone: "danger",
+                },
+                "set_user_status",
+                item,
+                { phone: item.phone, status: "inactive" },
+                "User made inactive.",
+              )
             }
             disabled={disabled}
           >
@@ -3551,10 +3854,18 @@ function LiveWorkspace({
           </button>
           <button
             onClick={() =>
-              void act("set_user_status", item, {
-                phone: item.phone,
-                status: "archived",
-              })
+              void confirmAct(
+                {
+                  title: `Delete ${who(item)}'s account?`,
+                  message: "Their account is locked and hidden. You can restore it later from this page.",
+                  confirmLabel: "Delete user",
+                  tone: "danger",
+                },
+                "set_user_status",
+                item,
+                { phone: item.phone, status: "archived" },
+                "User deleted.",
+              )
             }
             disabled={disabled}
           >
@@ -3572,43 +3883,59 @@ function LiveWorkspace({
           </span>
         );
       const review = (next: "processing" | "cancelled") => {
-        if (
-          next === "cancelled" &&
-          !window.confirm(
-            "Cancel this account-deletion request? This will not delete the account.",
-          )
-        )
+        if (next === "processing") {
+          void act(
+            "review_account_deletion_request",
+            item,
+            { phone: item.phone, status: next, note: "" },
+            "Deletion request moved to review.",
+          );
           return;
-        const note =
-          next === "cancelled"
-            ? window.prompt("Optional cancellation note:") || ""
-            : "";
-        void act(
+        }
+        void confirmAct(
+          {
+            title: "Cancel this deletion request?",
+            message: "The account stays active. The member can request deletion again later.",
+            confirmLabel: "Cancel request",
+            cancelLabel: "Keep request",
+            tone: "danger",
+            note: "optional",
+            noteLabel: "Cancellation note",
+            notePlaceholder: "Why is this request being cancelled?",
+          },
           "review_account_deletion_request",
           item,
-          { phone: item.phone, status: next, note: note.trim() },
-          next === "processing"
-            ? "Deletion request moved to review."
-            : "Deletion request cancelled.",
+          { phone: item.phone, status: next },
+          "Deletion request cancelled.",
         );
       };
-      const completeDeletion = () => {
-        const typed = window.prompt(
-          `Permanently delete ${String(item.original_phone || item.phone)}?\n\n` +
-            "This removes their profile, photos, ID documents, bank/UPI details, messages and login. " +
-            "Payment, coin, earnings, call, support and safety records are kept under an archive ID, " +
-            "and any remaining coins or earnings are forfeited.\n\n" +
-            "The mobile number can then sign up again as a brand-new account.\n\n" +
-            "This cannot be undone. Type DELETE to confirm.",
-        );
-        if (typed?.trim().toUpperCase() !== "DELETE") return;
-        void act(
+      const completeDeletion = () =>
+        void confirmAct(
+          {
+            title: `Permanently delete ${String(item.original_phone || item.phone)}?`,
+            message: (
+              <>
+                <p>
+                  This removes their profile, photos, ID documents, bank/UPI details,
+                  messages and login. Payment, coin, earnings, call, support and
+                  safety records are kept under an archive ID, and any remaining
+                  coins or earnings are forfeited.
+                </p>
+                <p>The mobile number can then sign up again as a brand-new account.</p>
+                <p>
+                  <b>This cannot be undone.</b>
+                </p>
+              </>
+            ),
+            confirmLabel: "Delete permanently",
+            tone: "danger",
+            typeToConfirm: "DELETE",
+          },
           "complete_account_deletion",
           item,
           { phone: item.phone },
           "Account deleted.",
         );
-      };
       return (
         <div className="record-actions">
           {status === "pending" && (
@@ -3617,11 +3944,7 @@ function LiveWorkspace({
             </button>
           )}
           {status === "processing" && (
-            <button
-              onClick={completeDeletion}
-              disabled={disabled}
-              style={{ background: "#b42318", borderColor: "#b42318", color: "#fff" }}
-            >
+            <button className="btn--danger-solid" onClick={completeDeletion} disabled={disabled}>
               Complete deletion
             </button>
           )}
@@ -3635,14 +3958,28 @@ function LiveWorkspace({
       const status = String(item.status || "");
       if (["Resolved", "Rejected"].includes(status))
         return <span className="action-complete">{status}</span>;
-      const close = (next: "Resolved" | "Rejected") => {
-        const note = window
-          .prompt(
-            `${next === "Resolved" ? "Resolution" : "Rejection"} note (required):`,
-          )
-          ?.trim();
-        if (note) void act("review_safety", item, { id, status: next, note });
-      };
+      const close = (next: "Resolved" | "Rejected") =>
+        void confirmAct(
+          {
+            title: next === "Resolved" ? "Resolve this report?" : "Reject this report?",
+            message:
+              next === "Resolved"
+                ? "Record what action was taken. The note is kept with the report."
+                : "Explain why no action is needed. The note is kept with the report.",
+            confirmLabel: next === "Resolved" ? "Resolve report" : "Reject report",
+            tone: next === "Rejected" ? "danger" : "primary",
+            note: "required",
+            noteLabel: next === "Resolved" ? "Resolution note" : "Rejection note",
+            notePlaceholder:
+              next === "Resolved"
+                ? "Example: Warned the member and removed the photo."
+                : "Example: No evidence of a rule violation.",
+          },
+          "review_safety",
+          item,
+          { id, status: next },
+          next === "Resolved" ? "Report resolved." : "Report rejected.",
+        );
       return (
         <div className="record-actions">
           {status !== "Under review" && (
@@ -3730,7 +4067,12 @@ function LiveWorkspace({
           <button
             disabled={disabled}
             onClick={() =>
-              void act(
+              void confirmAct(
+                {
+                  title: `Verify this ${method}?`,
+                  message: "Only verify after checking the details belong to this Host. Payouts are sent here.",
+                  confirmLabel: `Verify ${method}`,
+                },
                 "review_bank_account",
                 item,
                 { phone: item.phone, status: "verified" },
@@ -3742,18 +4084,23 @@ function LiveWorkspace({
           </button>
           <button
             disabled={disabled}
-            onClick={() => {
-              const note = window
-                .prompt(`Reason for rejecting this ${method}?`)
-                ?.trim();
-              if (note)
-                void act(
-                  "review_bank_account",
-                  item,
-                  { phone: item.phone, status: "rejected", note },
-                  `${method} rejected.`,
-                );
-            }}
+            onClick={() =>
+              void confirmAct(
+                {
+                  title: `Reject this ${method}?`,
+                  message: "The Host sees the reason and can submit a new payout destination.",
+                  confirmLabel: `Reject ${method}`,
+                  tone: "danger",
+                  note: "required",
+                  noteLabel: "Reason",
+                  notePlaceholder: "Example: Account holder name does not match the Host.",
+                },
+                "review_bank_account",
+                item,
+                { phone: item.phone, status: "rejected" },
+                `${method} rejected.`,
+              )
+            }
           >
             Reject {method}
           </button>
@@ -3768,19 +4115,19 @@ function LiveWorkspace({
         <div className="record-actions">
           <button
             disabled={disabled}
-            onClick={() => {
-              if (
-                window.confirm(
-                  "Credit these captured coins to this user wallet? This is audit logged and cannot be reversed here.",
-                )
+            onClick={() =>
+              void confirmAct(
+                {
+                  title: `Credit ${count(item.coins)} coins to this wallet?`,
+                  message: "Only do this when Cashfree shows the payment as captured. It is audit logged and cannot be reversed here.",
+                  confirmLabel: "Credit wallet",
+                },
+                "reconcile_payment",
+                item,
+                { id: item.id },
+                "Wallet credited.",
               )
-                void act(
-                  "reconcile_payment",
-                  item,
-                  { id: item.id },
-                  "Wallet credited successfully.",
-                );
-            }}
+            }
           >
             Credit wallet
           </button>
@@ -3864,7 +4211,8 @@ function LiveWorkspace({
           supportResolve
             ? "Ticket resolved and member notified."
             : "Reply sent to the member.",
-        ).then(() => {
+        ).then((saved) => {
+          if (!saved) return;
           setNoteDraft("");
           setNoteTarget(null);
           setSupportResolve(false);
@@ -3879,7 +4227,8 @@ function LiveWorkspace({
             note: noteDraft.trim(),
           },
           "Internal note saved.",
-        ).then(() => {
+        ).then((saved) => {
+          if (!saved) return;
           setNoteDraft("");
           setNoteTarget(null);
         });
@@ -3913,7 +4262,9 @@ function LiveWorkspace({
         note,
       },
       success,
-    ).then(() => setPayoutAction(null));
+    ).then((saved) => {
+      if (saved) setPayoutAction(null);
+    });
   };
   return (
     <>
@@ -3932,13 +4283,11 @@ function LiveWorkspace({
           onClose={() => setHostAssistTarget(null)}
           onSave={async (payload) => {
             setSaving(String(hostAssistTarget.phone || ""));
-            setError("");
-            setNotice("");
             try {
               await adminRequest(session, "assist_host_onboarding", payload);
               setHostAssistTarget(null);
               await load();
-              setNotice(
+              toast.success(
                 payload.approve
                   ? "Host approved after assisted setup."
                   : "Host details saved for review.",
@@ -3956,13 +4305,11 @@ function LiveWorkspace({
           onClose={() => setHostEditTarget(null)}
           onSave={async (submission) => {
             setSaving(String(hostEditTarget.phone || ""));
-            setError("");
-            setNotice("");
             try {
               const result = await adminMultipartRequest(session, "update_host_details", submission);
               setHostEditTarget(null);
               await load();
-              setNotice(
+              toast.success(
                 result.phone_change_requested === true
                   ? "Host details updated. The Host must confirm the new phone number in the app."
                   : "Host details updated.",
@@ -3979,8 +4326,6 @@ function LiveWorkspace({
           onClose={() => setCreatingInstagramHost(false)}
           onSave={async (submission) => {
             setSaving("instagram-host");
-            setError("");
-            setNotice("");
             try {
               const result = await adminMultipartRequest(session, "create_instagram_host", submission);
               await load();
@@ -3988,7 +4333,7 @@ function LiveWorkspace({
                 submission.payload.approve === true
                   ? "Instagram Host profile created and approved."
                   : "Instagram Host profile created for review.";
-              setNotice(
+              toast.success(
                 result.photo_scan_fallback === true
                   ? `${saveMessage} Google Vision billing is disabled, so the photo was handled through your required manual safety review.`
                   : saveMessage,
@@ -4001,42 +4346,22 @@ function LiveWorkspace({
         />
       )}
       <div className="panel live-workspace">
-        <div className="panel-heading">
-          <div>
-            <p className="eyebrow">
-              {section === "Hosts" || section === "Users"
-                ? "LIVE DATA · ONLINE STATUS UPDATES EVERY 30 SECONDS"
-                : "LIVE DATA"}
-            </p>
-            <h2>
-              {section}
-              {section === "Audit log" || section === "Call history"
-                ? ""
-                : " operations"}
-            </h2>
-            <p>
-              {section === "Payouts"
-                ? overdueCount
-                  ? `${overdueCount} overdue request${overdueCount === 1 ? "" : "s"} needs attention. Open requests are prioritised oldest first.`
-                  : "Open requests are prioritised oldest first so you can meet the review target."
-                : section === "Call history"
-                  ? "User charges and Host earnings are summed from their billing ledgers. Load older calls to browse, search, or filter prior records."
+        <div className="workspace-heading">
+          <p className="workspace-heading__text">
+            {section === "Payouts"
+              ? overdueCount
+                ? <><b className="text-danger">{overdueCount} overdue</b> · open requests are listed oldest first.</>
+                : "Open requests are listed oldest first so none miss the review target."
+              : section === "Call history"
+                ? "Coins and Host earnings come from the billing ledgers. Load older calls to search further back."
                 : section === "Users" || section === "Hosts"
-                  ? "Host availability reflects the Go online setting. A call is shown as live only when both participants have sent a heartbeat within 5 minutes; otherwise its connected record is marked not verified."
-                  : "Protected records from Supabase."}
-            </p>
-          </div>
+                  ? "Online status refreshes every 30 seconds. A call shows as live only when both people sent a heartbeat in the last 5 minutes."
+                  : section === "Payments"
+                    ? "Captured means Cashfree confirmed the payment. Wallet credit is tracked separately; only captured payments can be credited here."
+                    : "Live records from the Aasai Talk database."}
+          </p>
           <div className="workspace-heading-actions">
-            {section === "Hosts" && canCreateHost && (
-              <button
-                className="primary-button"
-                onClick={() => setCreatingInstagramHost(true)}
-                disabled={saving !== null}
-              >
-                + New Instagram Host
-              </button>
-            )}
-            <small aria-live="polite">
+            <small aria-live="polite" className="updated-at">
               {refreshing
                 ? "Refreshing…"
                 : lastUpdated
@@ -4044,34 +4369,36 @@ function LiveWorkspace({
                   : ""}
             </small>
             <button
-              className="outline-button"
+              className="btn btn--ghost btn--sm"
+              onClick={() => void load()}
+              disabled={loading || refreshing}
+              aria-label="Refresh"
+            >
+              <Icon name="refresh" size={15} />
+              <span className="hide-sm">Refresh</span>
+            </button>
+            <button
+              className="btn btn--ghost btn--sm"
               onClick={exportRows}
               disabled={loading || !filteredRows.length}
             >
-              {section === "Call history" ? "Export loaded CSV" : "Export CSV"}
+              <Icon name="download" size={15} />
+              <span className="hide-sm">{section === "Call history" ? "Export loaded" : "Export CSV"}</span>
             </button>
-            <button
-              className="outline-button"
-              onClick={() => void load()}
-              disabled={loading || refreshing}
-            >
-              {refreshing ? "Refreshing…" : "Refresh"}
-            </button>
+            {section === "Hosts" && canCreateHost && (
+              <button
+                className="btn btn--primary btn--sm"
+                onClick={() => setCreatingInstagramHost(true)}
+                disabled={saving !== null}
+              >
+                <Icon name="plus" size={15} /> New Instagram Host
+              </button>
+            )}
           </div>
         </div>
-        {section === "Payments" && (
-          <div className="payment-status-guide">
-            <strong>How to read payment status</strong>
-            <span>
-              Created means payment is not confirmed and coins are not credited.
-              Captured means Cashfree confirmed payment. Wallet credit is tracked
-              separately; only captured payments can be reconciled here.
-            </span>
-          </div>
-        )}
         <div className="workspace-tools">
-          <label>
-            <span>⌕</span>
+          <label className="tool-search">
+            <Icon name="search" size={16} />
             <input
               value={localSearch}
               onChange={(event) => {
@@ -4104,11 +4431,11 @@ function LiveWorkspace({
                 setPage(1);
               }}
             >
-              <option value="all">All presence statuses</option>
+              <option value="all">Any presence</option>
               <option value="online">Online now</option>
               <option value="offline">Offline</option>
               <option value="in-call">In a call</option>
-              <option value="call-unconfirmed">Call status not verified</option>
+              <option value="call-unconfirmed">Call not verified</option>
             </select>
           )}
           {(section === "Payouts" || section === "Call history") && (
@@ -4139,6 +4466,7 @@ function LiveWorkspace({
             </>
           )}
           <select
+            aria-label="Filter by status"
             value={statusFilter}
             onChange={(event) => {
               setStatusFilter(event.target.value);
@@ -4153,6 +4481,7 @@ function LiveWorkspace({
             ))}
           </select>
           <select
+            aria-label="Sort order"
             value={sort}
             onChange={(event) =>
               setSort(event.target.value as "newest" | "oldest")
@@ -4161,27 +4490,46 @@ function LiveWorkspace({
             <option value="newest">Newest first</option>
             <option value="oldest">Oldest first</option>
           </select>
-          <small>
+          <small className="record-count">
             {section === "Call history"
-              ? `${items.length} calls loaded`
-              : `${filteredRows.length} records`}
+              ? `${count(items.length)} calls loaded`
+              : `${count(filteredRows.length)} ${filteredRows.length === 1 ? "record" : "records"}`}
           </small>
         </div>
+        {error && (
+          <p className="inline-alert" role="alert">
+            <Icon name="alert" size={16} /> {error}
+            <button className="btn btn--ghost btn--sm" onClick={() => void load()}>
+              Try again
+            </button>
+          </p>
+        )}
         {noteTarget && (
           <section className="case-composer">
-            <div>
-              <strong>Add internal note</strong>
+            <div className="case-composer__head">
+              <strong>
+                {section === "Support"
+                  ? supportResolve
+                    ? "Reply and resolve"
+                    : "Reply to member"
+                  : "Add internal note"}
+              </strong>
               <span>{title(noteTarget)}</span>
             </div>
             <textarea
               value={noteDraft}
               onChange={(event) => setNoteDraft(event.target.value)}
-              placeholder="Write a clear internal note for the moderation timeline…"
+              placeholder={
+                section === "Support"
+                  ? "Write your reply. The member sees it in the app."
+                  : "Write a clear internal note for the moderation timeline…"
+              }
               maxLength={2000}
+              autoFocus
             />
-            <div>
+            <div className="case-composer__actions">
               <button
-                className="outline-button"
+                className="btn btn--ghost"
                 onClick={() => {
                   setNoteTarget(null);
                   setNoteDraft("");
@@ -4191,11 +4539,17 @@ function LiveWorkspace({
                 Cancel
               </button>
               <button
-                className="primary-button"
+                className="btn btn--primary"
                 onClick={saveNote}
                 disabled={!noteDraft.trim() || saving !== null}
               >
-                {saving ? "Saving…" : "Save note"}
+                {saving
+                  ? "Saving…"
+                  : section === "Support"
+                    ? supportResolve
+                      ? "Send and resolve"
+                      : "Send reply"
+                    : "Save note"}
               </button>
             </div>
           </section>
@@ -4204,126 +4558,126 @@ function LiveWorkspace({
           <PortalLoader label={`Loading ${section.toLowerCase()}`} />
         ) : (
           <div className="live-list">
-            {rows.map((item) => (
-              <article
-                key={String(item.id || item.phone)}
-                className={
-                  section === "Hosts" && item.status === "archived"
-                    ? "host-row host-row--deleted"
-                    : section === "Hosts" && item.status === "inactive"
-                      ? "host-row host-row--inactive"
-                      : undefined
-                }
-              >
-                <div>
-                  <div className="member-title-line">
-                    <strong>{title(item)}</strong>
-                    {(section === "Hosts" || section === "Users") && (
-                      <span
-                        className={`member-online-badge ${
-                          item.is_online === true ? "is-online" : ""
-                        }`}
-                      >
-                        {item.is_online === true ? "Online" : "Offline"}
+            {rows.map((item) => {
+              const rowStatus = String(item.status || item.account_status || "active");
+              const overdue = overduePayout(item);
+              const showPeople = section === "Hosts" || section === "Users";
+              const avatarSrc =
+                profile(item).avatar_url ||
+                item.avatar_url ||
+                (item.application_profile && typeof item.application_profile === "object"
+                  ? (item.application_profile as Record<string, unknown>).photo_preview_url
+                  : "");
+              return (
+                <article
+                  key={String(item.id || item.phone)}
+                  className={[
+                    "record-row",
+                    section === "Hosts" && item.status === "archived" ? "is-deleted" : "",
+                    section === "Hosts" && item.status === "inactive" ? "is-inactive" : "",
+                    overdue ? "is-overdue" : "",
+                  ].join(" ")}
+                >
+                  <button
+                    className="record-row__main"
+                    onClick={() => setSelected(item)}
+                    aria-label={`Open details for ${title(item)}`}
+                  >
+                    {section !== "Audit log" && (
+                      <span className="record-row__avatar">
+                        <Avatar name={title(item)} src={avatarSrc} size={40} />
+                        {showPeople && item.is_online === true && <span className="presence-dot" />}
                       </span>
                     )}
-                    {(section === "Hosts" || section === "Users") &&
-                      (item.is_in_call === true ||
-                        item.call_status_unconfirmed === true ||
-                        item.incoming_call === true) && (
-                        <span
-                          className={`member-online-badge ${
-                            item.is_in_call === true
-                              ? "is-in-call"
-                              : item.call_status_unconfirmed === true
-                                ? "is-call-unconfirmed"
-                                : "is-incoming-call"
-                          }`}
-                        >
-                          {item.is_in_call === true
-                            ? "In call"
-                            : item.call_status_unconfirmed === true
-                              ? "Status not verified"
-                              : "Incoming call"}
-                        </span>
-                      )}
-                  </div>
-                  {section === "Payments" && (
-                    <div className={`payment-status-badge payment-status-badge--${paymentStatus(item).tone}`}>
-                      {paymentStatus(item).label}
-                    </div>
-                  )}
-                  <span>{detail(item)}</span>
-                  {(section === "Hosts" || section === "Users") &&
-                    typeof item.last_seen_at === "string" && (
-                      <small className="member-last-active">
-                        Last active {formatDateTime(String(item.last_seen_at))}
+                    <span className="record-row__body">
+                      <span className="member-title-line">
+                        <strong>{title(item)}</strong>
+                        {section !== "Payments" && (
+                          <StatusPill
+                            status={overdue ? "overdue" : rowStatus}
+                            label={
+                              overdue
+                                ? "Overdue"
+                                : section === "Users" && rowStatus === "archived"
+                                  ? "Deleted"
+                                  : section === "Hosts" && rowStatus === "new"
+                                    ? item.is_new ? "New today" : "Not a Host yet"
+                                    : statusLabel(rowStatus)
+                            }
+                          />
+                        )}
+                        {section === "Payments" && (
+                          <span className={`pill pill--${paymentStatus(item).tone === "failed" ? "danger" : paymentStatus(item).tone}`}>
+                            {paymentStatus(item).label}
+                          </span>
+                        )}
+                        {showPeople && item.is_online === true && (
+                          <span className="pill pill--success pill--soft">Online</span>
+                        )}
+                        {showPeople &&
+                          (item.is_in_call === true ||
+                            item.call_status_unconfirmed === true ||
+                            item.incoming_call === true) && (
+                            <span
+                              className={`pill ${item.is_in_call === true ? "pill--info" : "pill--warning"} pill--soft`}
+                            >
+                              {item.is_in_call === true
+                                ? "In call"
+                                : item.call_status_unconfirmed === true
+                                  ? "Call not verified"
+                                  : "Incoming call"}
+                            </span>
+                          )}
+                      </span>
+                      <span className="record-row__meta">
+                        {section === "Payments" ||
+                        section === "Call history" ||
+                        section === "Support"
+                          ? detail(item)
+                          : section === "Payouts"
+                            ? `${rupees(item.amount_paise)} · available ${rupees(item.available_earnings_paise)}`
+                            : String(
+                                profile(item).phone ||
+                                  item.phone ||
+                                  item.host_phone ||
+                                  item.entity_type ||
+                                  "",
+                              )}
+                      </span>
+                      <small>
+                        {showPeople && typeof item.last_seen_at === "string"
+                          ? `Active ${relativeTime(item.last_seen_at)} · `
+                          : ""}
+                        {date(item)}
                       </small>
-                    )}
-                  <small>{date(item)}</small>
-                  <button
-                    className="detail-trigger"
-                    onClick={() => setSelected(item)}
-                  >
-                    Open details
+                    </span>
+                    <Icon name="chevron" size={16} />
                   </button>
-                </div>
-                <div className="record-control-stack">
-                  {controls(item)}
-                  {extraControls(item)}
-                  {section === "Hosts" && (
-                    <div className="host-document-actions">
-                      <div className="record-actions host-record-actions">
-                        <button
-                          className="host-action host-action--document"
-                          onClick={() => void viewDocument(item, "aadhaar")}
-                          disabled={
-                            saving === String(item.id) ||
-                            !hasDocument(item, "aadhaar")
-                          }
-                          title={
-                            hasDocument(item, "aadhaar")
-                              ? "Open Aadhaar document"
-                              : "No secure Aadhaar file was uploaded for this application."
-                          }
-                        >
-                          View Aadhaar
-                        </button>
-                        <button
-                          className="host-action host-action--document"
-                          onClick={() => void viewDocument(item, "pan")}
-                          disabled={
-                            saving === String(item.id) ||
-                            !hasDocument(item, "pan")
-                          }
-                          title={
-                            hasDocument(item, "pan")
-                              ? "Open PAN document"
-                              : "No secure PAN file was uploaded for this application."
-                          }
-                        >
-                          View PAN
-                        </button>
-                      </div>
-                      {(!hasDocument(item, "aadhaar") ||
-                        !hasDocument(item, "pan")) && (
-                        <small className="document-unavailable">
-                          No secure document uploaded
-                        </small>
-                      )}
-                    </div>
-                  )}
-                </div>
-              </article>
-            ))}
-            {!rows.length && <p className="admin-empty">No records found.</p>}
+                  <div className="record-control-stack">
+                    {controls(item)}
+                    {extraControls(item)}
+                  </div>
+                </article>
+              );
+            })}
+            {!rows.length && (
+              <div className="admin-empty">
+                <Icon name="search" size={22} />
+                <strong>No records found</strong>
+                <span>
+                  {allQuery || statusFilter !== "all" || dateFrom || dateTo
+                    ? "Try a different search or clear the filters."
+                    : "New records will appear here."}
+                </span>
+              </div>
+            )}
           </div>
         )}
         {!loading &&
           (pages > 1 || (section === "Call history" && callHistoryHasMore)) && (
           <div className="list-pagination">
             <button
-              className="outline-button"
+              className="btn btn--ghost btn--sm"
               disabled={page === 1}
               onClick={() => setPage(page - 1)}
             >
@@ -4333,7 +4687,7 @@ function LiveWorkspace({
               Page {page} of {pages}
             </span>
             <button
-              className="outline-button"
+              className="btn btn--ghost btn--sm"
               disabled={page === pages}
               onClick={() => setPage(page + 1)}
             >
@@ -4342,7 +4696,7 @@ function LiveWorkspace({
             {section === "Call history" &&
               callHistoryHasMore && (
                 <button
-                  className="outline-button"
+                  className="btn btn--ghost btn--sm"
                   onClick={() => void load(false, true)}
                   disabled={refreshing}
                 >
@@ -4351,33 +4705,80 @@ function LiveWorkspace({
               )}
           </div>
         )}
-        {error && <p className="login-message">{error}</p>}
-        {notice && (
-          <p className="workspace-notice" role="status">
-            ✓ {notice}
-          </p>
-        )}
       </div>
       {selected && (
         <div className="drawer-backdrop" onMouseDown={() => setSelected(null)}>
           <aside
             className="record-drawer"
+            role="dialog"
+            aria-modal="true"
+            aria-label={`Details for ${title(selected)}`}
             onMouseDown={(event) => event.stopPropagation()}
           >
             <header>
-              <div>
-                <p className="eyebrow">RECORD DETAILS</p>
-                <h2>{title(selected)}</h2>
+              <div className="drawer-title">
+                {section !== "Audit log" && (
+                  <Avatar
+                    name={title(selected)}
+                    src={profile(selected).avatar_url || selected.avatar_url}
+                    size={48}
+                  />
+                )}
+                <div>
+                  <p className="eyebrow">{section}</p>
+                  <h2>{title(selected)}</h2>
+                  <StatusPill
+                    status={String(selected.status || selected.account_status || "active")}
+                    label={statusLabel(String(selected.status || selected.account_status || "active"))}
+                  />
+                </div>
               </div>
               <button
                 className="drawer-close"
                 onClick={() => setSelected(null)}
                 aria-label="Close details"
               >
-                ×
+                <Icon name="close" />
               </button>
             </header>
             <RecordDetails section={section} item={selected} open />
+            {(() => {
+              // Use the freshest copy of the record so actions reflect its status.
+              const latest =
+                items.find(
+                  (item) =>
+                    String(item.id || item.phone) ===
+                    String(selected.id || selected.phone),
+                ) || selected;
+              const main = controls(latest);
+              const extra = extraControls(latest);
+              const documents =
+                section === "Hosts" &&
+                (hasDocument(latest, "aadhaar") || hasDocument(latest, "pan"));
+              if (!main && !extra && !documents) return null;
+              return (
+                <footer className="drawer-actions">
+                  {documents && (
+                    <div className="record-actions">
+                      <button
+                        onClick={() => void viewDocument(latest, "aadhaar")}
+                        disabled={saving === String(latest.id) || !hasDocument(latest, "aadhaar")}
+                      >
+                        <Icon name="doc" size={15} /> Aadhaar
+                      </button>
+                      <button
+                        onClick={() => void viewDocument(latest, "pan")}
+                        disabled={saving === String(latest.id) || !hasDocument(latest, "pan")}
+                      >
+                        <Icon name="doc" size={15} /> PAN
+                      </button>
+                    </div>
+                  )}
+                  {main}
+                  {extra}
+                </footer>
+              );
+            })()}
           </aside>
         </div>
       )}
