@@ -2626,7 +2626,8 @@ function RecordDetails({
           ]
       : isDeletionRequest
         ? [
-            ["Mobile", item.phone],
+            ["Mobile", item.original_phone || item.phone],
+            ...(item.original_phone ? [["Archived as", item.phone] as [string, unknown]] : []),
             ["Name", profile.display_name],
             ["Username", profile.username],
             ["Reason", item.reason],
@@ -3593,9 +3594,11 @@ function LiveWorkspace({
       };
       const completeDeletion = () => {
         const typed = window.prompt(
-          `Permanently delete ${String(item.phone)}?\n\n` +
-            "This removes their profile, photos, ID documents, bank/UPI details, messages and login, " +
-            "and locks the number. Payment, earnings, call, support and safety records are kept.\n\n" +
+          `Permanently delete ${String(item.original_phone || item.phone)}?\n\n` +
+            "This removes their profile, photos, ID documents, bank/UPI details, messages and login. " +
+            "Payment, coin, earnings, call, support and safety records are kept under an archive ID, " +
+            "and any remaining coins or earnings are forfeited.\n\n" +
+            "The mobile number can then sign up again as a brand-new account.\n\n" +
             "This cannot be undone. Type DELETE to confirm.",
         );
         if (typed?.trim().toUpperCase() !== "DELETE") return;
