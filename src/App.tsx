@@ -2793,7 +2793,11 @@ function RecordDetails({
       ["#Availability and calls", null],
       [
         "Host availability",
-        item.is_online ? "Online · accepting calls" : "Offline · not accepting calls",
+        item.is_online
+          ? "Online · accepting calls"
+          : item.accepting_calls === true
+            ? "Offline to members · this Host's phone can't ring yet. Ask the Host to install the latest app, sign in once and allow Aasai Talk notifications."
+            : "Offline · not accepting calls",
       ],
       [
         "Call status",
@@ -3593,7 +3597,7 @@ function LiveWorkspace({
             )}
             <button
               className={`host-action ${
-                item.is_online === true
+                item.accepting_calls === true
                   ? "host-action--offline"
                   : "host-action--online"
               }`}
@@ -3603,16 +3607,18 @@ function LiveWorkspace({
                   item,
                   {
                     phone: String(item.phone || ""),
-                    accepting_calls: item.is_online !== true,
+                    accepting_calls: item.accepting_calls !== true,
                   },
-                  item.is_online === true
+                  item.accepting_calls === true
                     ? "Host set offline."
-                    : "Host set online.",
+                    : item.call_alerts_ready === true
+                      ? "Host set online."
+                      : "Host set to accept calls. Members see this Host as Online only while the app is open, until the phone is set up to ring.",
                 )
               }
               disabled={disabled}
             >
-              {item.is_online === true ? "Go offline" : "Go online"}
+              {item.accepting_calls === true ? "Go offline" : "Go online"}
             </button>
             <button
               className="host-action host-action--inactive"
