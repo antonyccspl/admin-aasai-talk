@@ -10,7 +10,7 @@ import {
 import type { Session } from "@supabase/supabase-js";
 import { supabase, supabaseConfigured } from "./lib/supabase";
 import { adminRequest, formatDateTime, formatTalkDuration } from "./lib/api";
-import { AuditLogPage, LiveCallsPanel, MemberActivity, TrendsPanel } from "./insights";
+import { AppHealthPanel, AuditLogPage, LiveCallsPanel, MemberActivity, TrendsPanel } from "./insights";
 import "./styles.css";
 import {
   Avatar,
@@ -960,6 +960,7 @@ function Overview({
         <Metric label="Pending approvals" value={count(pending)} note="Hosts and withdrawals" tone="gold" icon="clock" />
       </section>
       <LiveCallsPanel session={session} />
+      <AppHealthPanel session={session} />
       <section className="panel live-presence-panel">
         <div className="presence-heading">
           <div>

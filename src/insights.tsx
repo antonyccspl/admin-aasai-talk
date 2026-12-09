@@ -670,3 +670,106 @@ export function AuditLogPage({ session }: { session: Session }) {
     </section>
   );
 }
+
+/* ---------- App health (last 24 hours) ---------- */
+
+const healthKinds: Record<string, { label: string; tone: string }> = {
+  crash: { label: "App crash", tone: "danger" },
+  screen_error: { label: "Screen error", tone: "warning" },
+  push_failure: { label: "Call alert failed", tone: "info" },
+};
+
+type AppHealthData = {
+  events: Record<string, number>;
+  calls: Record<string, number>;
+  items: Row[];
+  checked_at?: string;
+};
+
+export function AppHealthPanel({ session }: { session: Session }) {
+  const [data, setData] = useState<AppHealthData | null>(null);
+  const [error, setError] = useState("");
+  const [filter, setFilter] = useState("all");
+  const load = useCallback(() => {
+    adminRequest(session, "app_health")
+      .then((reply) => {
+        setData(reply as AppHealthData);
+        setError("");
+      })
+      .catch((cause: Error) => setError(cause.message));
+  }, [session]);
+  useEffect(() => {
+    load();
+    const poll = window.setInterval(load, 60000);
+    return () => window.clearInterval(poll);
+  }, [load]);
+  const events = data?.events || {};
+  const calls = data?.calls || {};
+  const items = (data?.items || []).filter((item) => filter === "all" || item.kind === filter);
+  return (
+    <section className="panel live-calls">
+      <div className="panel-heading">
+        <div>
+          <p className="eyebrow">Last 24 hours · refreshes every minute</p>
+          <h2>App health</h2>
+        </div>
+        <div className="live-calls__counts">
+          <span><b>{count(events.crash || 0)}</b> crashes</span>
+          <span><b>{count(events.screen_error || 0)}</b> screen errors</span>
+          <span><b>{count(events.push_failure || 0)}</b> failed call alerts</span>
+          <span><b>{count(calls.total || 0)}</b> calls</span>
+          <span><b>{count(calls.answered || 0)}</b> answered</span>
+          <span><b>{count((calls.missed || 0) + (calls.rejected || 0))}</b> missed or declined</span>
+          <button className="icon-button" aria-label="Refresh app health" onClick={load}>
+            <Icon name="refresh" size={16} />
+          </button>
+        </div>
+      </div>
+      <div className="live-calls__counts" style={{ marginBottom: 12 }}>
+        {[["all", "Everything"], ["crash", "Crashes"], ["screen_error", "Screen errors"], ["push_failure", "Call alerts"]].map(([key, label]) => (
+          <button key={key} className={`btn${filter === key ? " is-active" : ""}`} onClick={() => setFilter(key)}>
+            {label}
+          </button>
+        ))}
+      </div>
+      {error && (
+        <p className="inline-alert">
+          <Icon name="alert" size={16} /> {error}
+        </p>
+      )}
+      {!data && !error ? (
+        <p className="admin-empty">Checking app health…</p>
+      ) : !items.length ? (
+        <div className="admin-empty">
+          <Icon name="shield" size={26} />
+          <strong>No problems reported</strong>
+          <span>Crashes, screen errors and failed call alerts from the app appear here.</span>
+        </div>
+      ) : (
+        <div className="live-call-list">
+          {items.map((item) => {
+            const kind = healthKinds[String(item.kind)] || { label: String(item.kind), tone: "muted" };
+            const who = String(item.name || item.phone || "Signed-out visitor");
+            const build = [item.platform, item.app_version, item.build ? `build ${item.build}` : ""].filter(Boolean).join(" · ");
+            return (
+              <div key={String(item.id)} className="live-call">
+                <div className="live-call__people" style={{ flex: "1 1 320px" }}>
+                  <Avatar name={who} size={34} />
+                  <div>
+                    <strong>{who}</strong>
+                    <small>{[item.phone, build].filter(Boolean).join(" · ")}</small>
+                    <small style={{ color: "var(--text)", wordBreak: "break-word" }}>{String(item.summary || "")}</small>
+                  </div>
+                </div>
+                <div className="live-call__meta">
+                  <StatusPill status={String(item.kind)} label={kind.label} tone={kind.tone} />
+                  <time title={formatDateTime(String(item.created_at))}>{relativeTime(String(item.created_at))}</time>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </section>
+  );
+}
