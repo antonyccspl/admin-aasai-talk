@@ -3217,6 +3217,7 @@ function LiveWorkspace({
   const [hostEditTarget, setHostEditTarget] = useState<Record<string, unknown> | null>(null);
   const [memberEditTarget, setMemberEditTarget] = useState<Record<string, unknown> | null>(null);
   const [refundTarget, setRefundTarget] = useState<Record<string, unknown> | null>(null);
+  const [phoneMoveTarget, setPhoneMoveTarget] = useState<Record<string, unknown> | null>(null);
   // Rows ticked for a bulk action (Hosts and Users), keyed by phone.
   const [bulk, setBulk] = useState<Set<string>>(new Set());
   const [bulkBusy, setBulkBusy] = useState(false);
@@ -3835,6 +3836,11 @@ function LiveWorkspace({
           Edit details
         </button>
       ) : null;
+      const movePhone = canCreateHost ? (
+        <button onClick={() => { setSelected(null); setPhoneMoveTarget(item); }} disabled={disabled}>
+          Change phone number
+        </button>
+      ) : null;
       if (status === "archived")
         return (
           <div className="record-actions">
@@ -3855,6 +3861,7 @@ function LiveWorkspace({
         return (
           <div className="record-actions">
             {editMember}
+            {movePhone}
             <button
               onClick={() =>
                 void act("set_user_status", item, {
@@ -3890,6 +3897,7 @@ function LiveWorkspace({
       return (
         <div className="record-actions">
           {editMember}
+          {movePhone}
           <button
             onClick={() =>
               void confirmAct(
@@ -4368,6 +4376,29 @@ function LiveWorkspace({
                   ? "Host approved after assisted setup."
                   : "Host details saved for review.",
               );
+            } finally {
+              setSaving(null);
+            }
+          }}
+        />
+      )}
+      {phoneMoveTarget && (
+        <PhoneMoveModal
+          item={phoneMoveTarget}
+          saving={saving === String(phoneMoveTarget.phone || "")}
+          onClose={() => setPhoneMoveTarget(null)}
+          onSave={async (newPhone, reason) => {
+            setSaving(String(phoneMoveTarget.phone || ""));
+            try {
+              const result = await adminRequest(session, "move_account_phone", {
+                phone: phoneMoveTarget.phone,
+                new_phone: newPhone,
+                reason,
+              });
+              setPhoneMoveTarget(null);
+              setSelected(null);
+              await load();
+              toast.success(`Account moved to ${String(result.new_phone || newPhone)}. They can now sign in with the new number.`);
             } finally {
               setSaving(null);
             }
@@ -6138,6 +6169,91 @@ function QueuePage({ section, query }: { section: Section; query: string }) {
   );
 }
 export default App;
+
+function PhoneMoveModal({
+  item,
+  saving,
+  onClose,
+  onSave,
+}: {
+  item: Record<string, unknown>;
+  saving: boolean;
+  onClose: () => void;
+  onSave: (newPhone: string, reason: string) => Promise<void>;
+}) {
+  const [newPhone, setNewPhone] = useState("");
+  const [reason, setReason] = useState("");
+  const [checked, setChecked] = useState(false);
+  const [saveError, setSaveError] = useState("");
+  const digits = newPhone.replace(/\D/g, "").replace(/^91(?=\d{10}$)/, "");
+  const current = String(item.phone || "");
+  const problems = [
+    !/^[6-9]\d{9}$/.test(digits) ? "Enter the new 10-digit mobile number." : "",
+    `+91${digits}` === current ? "The new number is the same as the current number." : "",
+    reason.trim().length < 5 ? "Write how you checked this person (at least 5 characters)." : "",
+    !checked ? "Confirm that you checked this person." : "",
+  ].filter(Boolean);
+  const submit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (problems.length || saving) return;
+    setSaveError("");
+    try {
+      await onSave(`+91${digits}`, reason.trim());
+    } catch (cause) {
+      setSaveError(cause instanceof Error ? cause.message : "Unable to move this account.");
+    }
+  };
+  return (
+    <div className="drawer-backdrop" role="presentation" onMouseDown={() => { if (!saving) onClose(); }}>
+      <section
+        className="record-drawer instagram-host-drawer"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Change phone number"
+        onMouseDown={(event) => event.stopPropagation()}
+      >
+        <header>
+          <div>
+            <p className="eyebrow">CHANGE PHONE NUMBER</p>
+            <h2>{String(item.display_name || current || "Account")}</h2>
+          </div>
+          <button className="drawer-close" onClick={onClose} aria-label="Close" disabled={saving}>×</button>
+        </header>
+        <form className="detail-card assisted-host-onboarding" onSubmit={(event) => void submit(event)}>
+          <div className="host-onboarding-notice">
+            <span aria-hidden="true">◈</span>
+            <p>
+              Use this when someone has a new number and cannot sign in with the old one ({current}).
+              Their coins, earnings, calls, chats and profile move to the new number. Every phone signed in
+              with the old number is signed out. Only do this after you have checked it is really them, for example
+              their name, date of birth and a recent recharge or call. This is recorded in the audit log.
+            </p>
+          </div>
+          <section className="host-onboarding-section">
+            <div className="host-onboarding-grid">
+              <label className="auth-field">
+                <span>New mobile number</span>
+                <input inputMode="numeric" value={newPhone} onChange={(event) => setNewPhone(event.target.value)} placeholder="10-digit number" maxLength={14} required />
+              </label>
+              <label className="auth-field">
+                <span>How you checked this person</span>
+                <textarea value={reason} onChange={(event) => setReason(event.target.value)} maxLength={500} rows={3} placeholder="For example: support ticket, confirmed name, date of birth and last recharge of 200 coins" required />
+              </label>
+              <label className="payout-confirm-check"><input type="checkbox" checked={checked} onChange={(event) => setChecked(event.target.checked)} />I have checked that this person owns this account.</label>
+            </div>
+          </section>
+          {(saveError || problems.length > 0) && <p className="inline-alert">{saveError || problems[0]}</p>}
+          <div className="record-actions">
+            <button type="button" onClick={onClose} disabled={saving}>Cancel</button>
+            <button type="submit" className="host-action host-action--primary" disabled={saving || problems.length > 0}>
+              {saving ? "Moving…" : "Move account"}
+            </button>
+          </div>
+        </form>
+      </section>
+    </div>
+  );
+}
 
 function RefundModal({
   item,
