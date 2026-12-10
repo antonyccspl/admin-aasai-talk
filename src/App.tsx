@@ -3141,6 +3141,7 @@ function LiveWorkspace({
     unknown
   > | null>(null);
   const [hostEditTarget, setHostEditTarget] = useState<Record<string, unknown> | null>(null);
+  const [memberEditTarget, setMemberEditTarget] = useState<Record<string, unknown> | null>(null);
   const [creatingInstagramHost, setCreatingInstagramHost] = useState(false);
   const toast = useToast();
   const confirm = useConfirm();
@@ -3739,6 +3740,11 @@ function LiveWorkspace({
     }
     if (section === "Users") {
       const status = String(item.account_status || "active");
+      const editMember = canCreateHost && !item.is_host ? (
+        <button onClick={() => setMemberEditTarget(item)} disabled={disabled}>
+          Edit details
+        </button>
+      ) : null;
       if (status === "archived")
         return (
           <div className="record-actions">
@@ -3758,6 +3764,7 @@ function LiveWorkspace({
       if (status === "inactive")
         return (
           <div className="record-actions">
+            {editMember}
             <button
               onClick={() =>
                 void act("set_user_status", item, {
@@ -3792,6 +3799,7 @@ function LiveWorkspace({
         );
       return (
         <div className="record-actions">
+          {editMember}
           <button
             onClick={() =>
               void confirmAct(
@@ -4250,6 +4258,29 @@ function LiveWorkspace({
                 payload.approve
                   ? "Host approved after assisted setup."
                   : "Host details saved for review.",
+              );
+            } finally {
+              setSaving(null);
+            }
+          }}
+        />
+      )}
+      {memberEditTarget && (
+        <MemberEditModal
+          item={memberEditTarget}
+          saving={saving === String(memberEditTarget.phone || "")}
+          onClose={() => setMemberEditTarget(null)}
+          onSave={async (payload) => {
+            setSaving(String(memberEditTarget.phone || ""));
+            try {
+              const result = await adminRequest(session, "update_member_details", payload);
+              setMemberEditTarget(null);
+              setSelected(null);
+              await load();
+              toast.success(
+                result.gender_changed === true
+                  ? "Member details updated. They will see the change the next time they open the app."
+                  : "Member details updated.",
               );
             } finally {
               setSaving(null);
@@ -5852,3 +5883,168 @@ function QueuePage({ section, query }: { section: Section; query: string }) {
   );
 }
 export default App;
+
+function MemberEditModal({
+  item,
+  saving,
+  onClose,
+  onSave,
+}: {
+  item: Record<string, unknown>;
+  saving: boolean;
+  onClose: () => void;
+  onSave: (payload: Record<string, unknown>) => Promise<void>;
+}) {
+  const list = (value: unknown) =>
+    Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === "string") : [];
+  const originalGender = item.gender === "Female" ? "Female" : item.gender === "Male" ? "Male" : "";
+  const [name, setName] = useState(String(item.display_name || ""));
+  const [username, setUsername] = useState(String(item.username || ""));
+  const [gender, setGender] = useState(originalGender);
+  const [dateOfBirth, setDateOfBirth] = useState(String(item.date_of_birth || ""));
+  const [city, setCity] = useState(String(item.city || ""));
+  const [bio, setBio] = useState(String(item.bio || ""));
+  const [languages, setLanguages] = useState(list(item.languages));
+  const [interests, setInterests] = useState(list(item.interests));
+  const [genderConfirmed, setGenderConfirmed] = useState(false);
+  const [saveError, setSaveError] = useState("");
+  const genderChanged = !!originalGender && gender !== originalGender;
+  const problems = [
+    name.trim().length < 2 || name.trim().length > 50 ? "Enter a name between 2 and 50 characters." : "",
+    !/^[A-Za-z0-9_]{3,20}$/.test(username.trim()) ? "Use a 3–20 character username with letters, numbers, or underscores." : "",
+    gender !== "Male" && gender !== "Female" ? "Choose Male or Female." : "",
+    !isAdultHostDateOfBirth(dateOfBirth) ? "Choose a valid date of birth. The member must be 18 or older." : "",
+    city.trim().length < 2 || city.trim().length > 80 ? "Enter a city between 2 and 80 characters." : "",
+    bio.trim().length > 500 ? "Keep the bio to 500 characters or fewer." : "",
+    languages.length < 1 || languages.length > 4 ? "Choose 1 to 4 languages." : "",
+    interests.length < 1 || interests.length > 6 ? "Choose 1 to 6 interests." : "",
+    genderChanged && !genderConfirmed ? "Confirm the gender change." : "",
+  ].filter(Boolean);
+  const toggle = (current: string[], value: string, setValue: (next: string[]) => void, maximum: number) =>
+    setValue(
+      current.includes(value)
+        ? current.filter((entry) => entry !== value)
+        : current.length < maximum
+          ? [...current, value]
+          : current,
+    );
+  const languageOptions = [...new Set([...instagramHostLanguages, ...languages])];
+  const interestOptions = [...new Set([...instagramHostInterests, ...interests])];
+  const submit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (problems.length || saving) return;
+    setSaveError("");
+    try {
+      await onSave({
+        phone: item.phone,
+        display_name: name.trim(),
+        username: username.trim(),
+        gender,
+        date_of_birth: dateOfBirth,
+        city: city.trim(),
+        bio: bio.trim(),
+        languages,
+        interests,
+      });
+    } catch (cause) {
+      setSaveError(cause instanceof Error ? cause.message : "Unable to update the member.");
+    }
+  };
+  return (
+    <div
+      className="drawer-backdrop"
+      role="presentation"
+      onMouseDown={() => {
+        if (!saving) onClose();
+      }}
+    >
+      <section
+        className="record-drawer instagram-host-drawer"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Edit member details"
+        onMouseDown={(event) => event.stopPropagation()}
+      >
+        <header>
+          <div>
+            <p className="eyebrow">EDIT MEMBER</p>
+            <h2>{String(item.display_name || item.phone || "Member")}</h2>
+          </div>
+          <button className="drawer-close" onClick={onClose} aria-label="Close" disabled={saving}>×</button>
+        </header>
+        <form className="detail-card assisted-host-onboarding" onSubmit={(event) => void submit(event)}>
+          <div className="host-onboarding-notice">
+            <span aria-hidden="true">◈</span>
+            <p>Use this to correct details the member entered by mistake. Changes are saved straight away and recorded in the audit log. The login phone number {String(item.phone || "")} cannot be changed here.</p>
+          </div>
+          <section className="host-onboarding-section">
+            <div className="host-onboarding-section-heading">
+              <p className="eyebrow">01 · ACCOUNT</p>
+              <h3>Basic details</h3>
+            </div>
+            <div className="host-onboarding-grid">
+              <label className="auth-field"><span>Name</span><input value={name} onChange={(event) => setName(event.target.value)} maxLength={50} required /></label>
+              <label className="auth-field"><span>Username</span><input value={username} onChange={(event) => setUsername(event.target.value)} maxLength={20} required /></label>
+              <label className="auth-field">
+                <span>Gender</span>
+                <select value={gender} onChange={(event) => { setGender(event.target.value); setGenderConfirmed(false); }} required>
+                  <option value="" disabled>Choose gender</option>
+                  <option value="Male">Male</option>
+                  <option value="Female">Female</option>
+                </select>
+              </label>
+              <label className="auth-field"><span>Date of birth</span><input type="date" value={dateOfBirth} max={maximumHostDateOfBirth()} onChange={(event) => setDateOfBirth(event.target.value)} required /></label>
+              <label className="auth-field"><span>City</span><input value={city} onChange={(event) => setCity(event.target.value)} maxLength={80} required /></label>
+            </div>
+            {genderChanged && (
+              <div className="host-onboarding-notice">
+                <span aria-hidden="true">!</span>
+                <p>
+                  {gender === "Male"
+                    ? "As a male member they can call Hosts and pay for calls with coins."
+                    : "As a female member they will no longer pay for calls, and they can apply to become a Host from the app."}{" "}
+                  This cannot be done while they are in a call.
+                </p>
+              </div>
+            )}
+            {genderChanged && (
+              <label className="payout-confirm-check"><input type="checkbox" checked={genderConfirmed} onChange={(event) => setGenderConfirmed(event.target.checked)} />I confirmed with the member that their gender was entered by mistake.</label>
+            )}
+            <label className="auth-field"><span>Bio (optional)</span><textarea value={bio} onChange={(event) => setBio(event.target.value)} rows={3} maxLength={500} /></label>
+          </section>
+          <section className="host-onboarding-section">
+            <div className="host-onboarding-section-heading">
+              <p className="eyebrow">02 · PREFERENCES</p>
+              <h3>Languages and interests</h3>
+            </div>
+            <div>
+              <p className="host-choice-label">Languages · choose 1–4</p>
+              <div className="host-choice-grid">
+                {languageOptions.map((value) => (
+                  <label className="host-choice" key={value}><input type="checkbox" checked={languages.includes(value)} onChange={() => toggle(languages, value, setLanguages, 4)} />{value}</label>
+                ))}
+              </div>
+            </div>
+            <div>
+              <p className="host-choice-label">Interests · choose 1–6</p>
+              <div className="host-choice-grid">
+                {interestOptions.map((value) => (
+                  <label className="host-choice" key={value}><input type="checkbox" checked={interests.includes(value)} onChange={() => toggle(interests, value, setInterests, 6)} />{value}</label>
+                ))}
+              </div>
+            </div>
+          </section>
+          {(saveError || problems.length > 0) && (
+            <p className="inline-alert">{saveError || problems[0]}</p>
+          )}
+          <div className="record-actions">
+            <button type="button" onClick={onClose} disabled={saving}>Cancel</button>
+            <button type="submit" className="host-action host-action--primary" disabled={saving || problems.length > 0}>
+              {saving ? "Saving…" : "Save changes"}
+            </button>
+          </div>
+        </form>
+      </section>
+    </div>
+  );
+}
