@@ -1064,3 +1064,10 @@ p.admin-empty { display: block; }
 .duplicate-list .duplicate-reasons { color: var(--text); font-weight: 600; }
 .duplicate-list button { flex: none; min-height: 32px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface); color: var(--text); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
 .duplicate-list button:hover { background: var(--surface-2); }
+
+.bulk-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 14px; margin: 0 0 8px; border-radius: 12px; background: var(--surface-2); border: 1px solid var(--border); position: sticky; top: 0; z-index: 3; }
+.bulk-bar strong { margin-right: auto; font-size: 14px; }
+.bulk-bar button { min-height: 32px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface); color: var(--text); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
+.bulk-bar button.btn--ghost { background: transparent; }
+.record-row__check { width: 18px; height: 18px; margin: 0 4px 0 0; flex: none; accent-color: var(--primary, #6d28d9); cursor: pointer; }
+.record-row.is-selected { background: var(--surface-2); }

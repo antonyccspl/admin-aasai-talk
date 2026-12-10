@@ -208,6 +208,12 @@ const iconPaths: Record<string, ReactNode> = {
   logout: <path d="M15 4h4v16h-4M10 8l-4 4 4 4M6 12h11" />,
   chevron: <path d="m9 6 6 6-6 6" />,
   check: <path d="m5 12 5 5 9-10" />,
+  bell: (
+    <>
+      <path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" />
+      <path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" />
+    </>
+  ),
   alert: (
     <>
       <circle cx="12" cy="12" r="9" />

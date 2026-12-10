@@ -117,6 +117,7 @@ function persistSection(section: Section) {
 }
 
 function App() {
+  const toast = useToast();
   const [session, setSession] = useState<Session | null>(null);
   const [access, setAccess] = useState<"loading" | "allowed" | "denied">(
     "loading",
@@ -138,6 +139,30 @@ function App() {
     window.localStorage.setItem("aasai-admin-sidebar", collapsed ? "collapsed" : "expanded");
   }, [collapsed]);
   const [badges, setBadges] = useState<Partial<Record<Section, number>>>({});
+  // Desktop alerts for new pending work while the portal is open.
+  const [alertsOn, setAlertsOn] = useState(
+    () => typeof Notification !== "undefined" && Notification.permission === "granted" && localStorage.getItem("aasai-admin-alerts") === "on",
+  );
+  const lastCounts = useRef<Partial<Record<Section, number>> | null>(null);
+  const toggleAlerts = async () => {
+    if (typeof Notification === "undefined") {
+      toast.error("This browser does not support desktop alerts.");
+      return;
+    }
+    if (alertsOn) {
+      localStorage.setItem("aasai-admin-alerts", "off");
+      setAlertsOn(false);
+      return;
+    }
+    const permission = Notification.permission === "granted" ? "granted" : await Notification.requestPermission();
+    if (permission !== "granted") {
+      toast.error("Alerts are blocked. Allow notifications for this site in your browser settings.");
+      return;
+    }
+    localStorage.setItem("aasai-admin-alerts", "on");
+    setAlertsOn(true);
+    toast.success("Alerts on. You'll get a desktop alert for new work while this page is open.");
+  };
   const searchInput = useRef<HTMLInputElement | null>(null);
   const sectionTitle = useMemo(
     () => (section === "Overview" ? "Operations overview" : section),
@@ -152,11 +177,36 @@ function App() {
         .then((data) => {
           if (!active) return;
           const metrics = (data.metrics || {}) as Record<string, number>;
-          setBadges({
+          const next: Partial<Record<Section, number>> = {
             Hosts: Number(metrics.hosts_pending || 0),
             Payouts: Number(metrics.payouts_pending || 0),
             Reports: Number(metrics.safety_pending || 0),
-          });
+            Support: Number(metrics.support_open || 0),
+          };
+          setBadges(next);
+          const previous = lastCounts.current;
+          lastCounts.current = next;
+          if (!previous || localStorage.getItem("aasai-admin-alerts") !== "on") return;
+          if (typeof Notification === "undefined" || Notification.permission !== "granted") return;
+          const labels: Partial<Record<Section, [string, string]>> = {
+            Hosts: ["new Host application", "new Host applications"],
+            Payouts: ["new payout request", "new payout requests"],
+            Reports: ["new safety report", "new safety reports"],
+            Support: ["new support ticket", "new support tickets"],
+          };
+          const news = (Object.keys(next) as Section[])
+            .map((key) => ({ key, added: Number(next[key] || 0) - Number(previous[key] || 0) }))
+            .filter((item) => item.added > 0);
+          if (!news.length) return;
+          const body = news
+            .map(({ key, added }) => `${added} ${labels[key]?.[added === 1 ? 0 : 1] || key}`)
+            .join(" · ");
+          const alert = new Notification("Aasai Talk Admin", { body, tag: "aasai-admin-work" });
+          alert.onclick = () => {
+            window.focus();
+            go(news[0].key);
+            alert.close();
+          };
         })
         .catch(() => undefined);
     loadBadges();
@@ -166,6 +216,11 @@ function App() {
       window.clearInterval(interval);
     };
   }, [access, session]);
+  // Show how much work is waiting in the browser tab, e.g. "(3) Aasai Talk Admin".
+  useEffect(() => {
+    const waiting = Object.values(badges).reduce((total, value) => total + Number(value || 0), 0);
+    document.title = waiting ? `(${waiting}) Aasai Talk Admin` : "Aasai Talk Admin";
+  }, [badges]);
   // "/" focuses search; Escape closes the mobile menu.
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -378,6 +433,16 @@ function App() {
             <Icon name="sidebar" size={17} />
             <span>Collapse menu</span>
             <kbd>[</kbd>
+          </button>
+          <button
+            className="sidebar-toggle"
+            data-tip={alertsOn ? "Alerts on" : "Turn on alerts"}
+            onClick={() => void toggleAlerts()}
+            aria-pressed={alertsOn}
+            title="Desktop alerts for new Host applications, payouts, reports and support tickets"
+          >
+            <Icon name="bell" size={17} />
+            <span>{alertsOn ? "Alerts on" : "Turn on alerts"}</span>
           </button>
           <div className="sidebar-footer">
             <Icon name="shield" size={15} />
@@ -2269,7 +2334,7 @@ function PerformanceReports({ session }: { session: Session }) {
   if (view === "Hosts")
     reportContent = table(
       "Host earnings and talk time",
-      "Actual duration · earnings · call mix",
+      "Duration · earnings · calls · answer rate · rating",
       hosts.length ? (
         hosts.map((item) => (
           <article key={String(item.phone)}>
@@ -2282,6 +2347,12 @@ function PerformanceReports({ session }: { session: Session }) {
             <span>
               {Number(item.calls || 0)} calls · {Number(item.audio_calls || 0)}{" "}
               audio · {Number(item.video_calls || 0)} video
+              <br />
+              {item.answer_rate == null ? "Answer rate not available" : `Answered ${Number(item.answer_rate)}%`}
+              {Number(item.missed_calls || 0) ? ` · ${Number(item.missed_calls)} missed` : ""}
+              {Number(item.avg_call_seconds || 0) ? ` · avg ${formatTalkDuration(Number(item.avg_call_seconds))}` : ""}
+              {item.rating_avg != null ? ` · ★ ${Number(item.rating_avg).toFixed(1)} (${Number(item.rating_count || 0)})` : ""}
+              {Number(item.poor_reports || 0) ? ` · ${Number(item.poor_reports)} poor-quality reports` : ""}
             </span>
           </article>
         ))
@@ -3146,6 +3217,9 @@ function LiveWorkspace({
   const [hostEditTarget, setHostEditTarget] = useState<Record<string, unknown> | null>(null);
   const [memberEditTarget, setMemberEditTarget] = useState<Record<string, unknown> | null>(null);
   const [refundTarget, setRefundTarget] = useState<Record<string, unknown> | null>(null);
+  // Rows ticked for a bulk action (Hosts and Users), keyed by phone.
+  const [bulk, setBulk] = useState<Set<string>>(new Set());
+  const [bulkBusy, setBulkBusy] = useState(false);
   const [creatingInstagramHost, setCreatingInstagramHost] = useState(false);
   const toast = useToast();
   const confirm = useConfirm();
@@ -4171,8 +4245,8 @@ function LiveWorkspace({
       );
     return null;
   };
-  const exportRows = () => {
-    const values = filteredRows.map((item) => ({
+  const exportRows = (only?: Record<string, unknown>[]) => {
+    const values = (only ?? filteredRows).map((item) => ({
       name: title(item),
       status: detail(item),
       date: date(item),
@@ -4423,7 +4497,7 @@ function LiveWorkspace({
             </button>
             <button
               className="btn btn--ghost btn--sm"
-              onClick={exportRows}
+              onClick={() => exportRows()}
               disabled={loading || !filteredRows.length}
             >
               <Icon name="download" size={15} />
@@ -4601,6 +4675,72 @@ function LiveWorkspace({
         {loading ? (
           <PortalLoader label={`Loading ${section.toLowerCase()}`} />
         ) : (
+          <>
+          {(section === "Hosts" || section === "Users") && bulk.size > 0 && (() => {
+            const chosen = items.filter((item) => bulk.has(String(item.phone || "")));
+            const approved = chosen.filter((item) => item.status === "approved");
+            const inactive = chosen.filter((item) => item.status === "inactive");
+            const activeUsers = chosen.filter((item) => String(item.account_status || "active") === "active" && !item.is_host);
+            const inactiveUsers = chosen.filter((item) => item.account_status === "inactive");
+            const noun = section === "Hosts" ? "Host" : "user";
+            const runBulk = async (label: string, targets: Record<string, unknown>[], status: string) => {
+              const answer = await confirm({
+                title: `${label} ${targets.length} ${noun}${targets.length === 1 ? "" : "s"}?`,
+                message: section === "Users"
+                  ? status === "inactive"
+                    ? "They are signed out of the app and cannot use it until you activate them again."
+                    : "They can sign in and use the app again."
+                  : status === "inactive"
+                    ? "They are hidden from members and cannot receive calls until you activate them again."
+                    : "They can be seen by members and receive calls again.",
+                confirmLabel: label,
+                tone: status === "inactive" ? "danger" : undefined,
+              });
+              if (!answer.confirmed) return;
+              setBulkBusy(true);
+              let failed = 0;
+              for (const target of targets) {
+                try {
+                  if (section === "Users") await adminRequest(session, "set_user_status", { phone: target.phone, status });
+                  else await adminRequest(session, "review_host", { id: String(target.id || target.phone || ""), status });
+                } catch {
+                  failed += 1;
+                }
+              }
+              setBulkBusy(false);
+              setBulk(new Set());
+              await load();
+              if (failed) toast.error(`${targets.length - failed} done, ${failed} could not be changed.`);
+              else toast.success(`${targets.length} ${noun}${targets.length === 1 ? "" : "s"} updated.`);
+            };
+            return (
+              <div className="bulk-bar" role="region" aria-label="Bulk actions">
+                <strong>{bulk.size} selected</strong>
+                {section === "Hosts" && approved.length > 0 && (
+                  <button disabled={bulkBusy} onClick={() => void runBulk("Make inactive", approved, "inactive")}>
+                    Make {approved.length} inactive
+                  </button>
+                )}
+                {section === "Hosts" && inactive.length > 0 && (
+                  <button disabled={bulkBusy} onClick={() => void runBulk("Activate", inactive, "approved")}>
+                    Activate {inactive.length}
+                  </button>
+                )}
+                {section === "Users" && activeUsers.length > 0 && (
+                  <button disabled={bulkBusy} onClick={() => void runBulk("Make inactive", activeUsers, "inactive")}>
+                    Make {activeUsers.length} inactive
+                  </button>
+                )}
+                {section === "Users" && inactiveUsers.length > 0 && (
+                  <button disabled={bulkBusy} onClick={() => void runBulk("Activate", inactiveUsers, "active")}>
+                    Activate {inactiveUsers.length}
+                  </button>
+                )}
+                <button disabled={bulkBusy} onClick={() => exportRows(chosen)}>Export selected</button>
+                <button disabled={bulkBusy} className="btn--ghost" onClick={() => setBulk(new Set())}>Clear</button>
+              </div>
+            );
+          })()}
           <div className="live-list">
             {rows.map((item) => {
               const rowStatus = String(item.status || item.account_status || "active");
@@ -4620,8 +4760,25 @@ function LiveWorkspace({
                     section === "Hosts" && item.status === "archived" ? "is-deleted" : "",
                     section === "Hosts" && item.status === "inactive" ? "is-inactive" : "",
                     overdue ? "is-overdue" : "",
+                    bulk.has(String(item.phone || "")) ? "is-selected" : "",
                   ].join(" ")}
                 >
+                  {(section === "Hosts" || section === "Users") && item.phone ? (
+                    <input
+                      type="checkbox"
+                      className="record-row__check"
+                      aria-label={`Select ${title(item)}`}
+                      checked={bulk.has(String(item.phone))}
+                      onChange={(event) =>
+                        setBulk((current) => {
+                          const next = new Set(current);
+                          if (event.target.checked) next.add(String(item.phone));
+                          else next.delete(String(item.phone));
+                          return next;
+                        })
+                      }
+                    />
+                  ) : null}
                   <button
                     className="record-row__main"
                     onClick={() => setSelected(item)}
@@ -4655,7 +4812,7 @@ function LiveWorkspace({
                             {paymentStatus(item).label}
                           </span>
                         )}
-                        {section === "Hosts" && duplicatesOf(item).length > 0 && (
+                        {(section === "Hosts" || section === "Users") && duplicatesOf(item).length > 0 && (
                           <span
                             className="pill pill--warning pill--soft"
                             title={duplicatesOf(item).map((match) => `${match.name || match.phone} · ${match.reasons.join(", ")}`).join("\n")}
@@ -4724,6 +4881,7 @@ function LiveWorkspace({
               </div>
             )}
           </div>
+          </>
         )}
         {!loading &&
           (pages > 1 || (section === "Call history" && callHistoryHasMore)) && (
@@ -4793,7 +4951,7 @@ function LiveWorkspace({
                 <Icon name="close" />
               </button>
             </header>
-            {section === "Hosts" && duplicatesOf(selected).length > 0 && (
+            {(section === "Hosts" || section === "Users") && duplicatesOf(selected).length > 0 && (
               <section className="member-activity duplicate-hosts">
                 <h3 className="detail-group">Possible duplicate accounts</h3>
                 <p className="inline-alert inline-alert--warning">
@@ -4807,7 +4965,9 @@ function LiveWorkspace({
                         ? "Deleted"
                         : match.status === "new"
                           ? "Not a Host yet"
-                          : statusLabel(match.status);
+                          : match.status === "member"
+                            ? "Member"
+                            : statusLabel(match.status);
                     return (
                       <li key={match.phone}>
                         <div>
