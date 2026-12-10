@@ -686,6 +686,108 @@ type AppHealthData = {
   checked_at?: string;
 };
 
+type AppRelease = {
+  latest_build: number;
+  latest_label: string;
+  minimum_build: number;
+  download_url: string;
+  release_notes: string;
+  updated_at?: string;
+};
+
+/**
+ * The newest Android build and the oldest build still allowed. Phones on an
+ * older build see "Update available"; below the minimum they must update.
+ */
+export function AppUpdatesPanel({ session, canEdit }: { session: Session; canEdit: boolean }) {
+  const [release, setRelease] = useState<AppRelease | null>(null);
+  const [draft, setDraft] = useState<AppRelease | null>(null);
+  const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [saved, setSaved] = useState("");
+  const load = useCallback(() => {
+    adminRequest(session, "get_app_release")
+      .then((reply) => {
+        setRelease((reply.release as AppRelease | null) ?? null);
+        setError("");
+      })
+      .catch((cause: Error) => setError(cause.message));
+  }, [session]);
+  useEffect(() => {
+    load();
+  }, [load]);
+  const save = async () => {
+    if (!draft) return;
+    setSaving(true);
+    setError("");
+    try {
+      await adminRequest(session, "update_app_release", { ...draft });
+      setDraft(null);
+      setSaved("Saved. Phones pick this up the next time the app opens.");
+      load();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Unable to save.");
+    } finally {
+      setSaving(false);
+    }
+  };
+  const field = (key: keyof AppRelease, value: string | number) =>
+    setDraft((current) => (current ? { ...current, [key]: value } : current));
+  return (
+    <section className="panel live-calls">
+      <div className="panel-heading">
+        <div>
+          <p className="eyebrow">Android app</p>
+          <h2>App updates</h2>
+        </div>
+        {canEdit && release && !draft && (
+          <button className="btn" onClick={() => { setSaved(""); setDraft({ ...release }); }}>Edit</button>
+        )}
+      </div>
+      {error && <p className="inline-alert">{error}</p>}
+      {saved && !draft && <p className="inline-alert inline-alert--success">{saved}</p>}
+      {!release && !error && <p className="admin-empty">Loading…</p>}
+      {release && !draft && (
+        <div className="activity-stats">
+          <div><span>Latest build</span><strong>{release.latest_label || "—"} · code {release.latest_build}</strong></div>
+          <div><span>Minimum build</span><strong>{release.minimum_build > 0 ? `code ${release.minimum_build} (older must update)` : "None — nobody is forced"}</strong></div>
+          <div style={{ gridColumn: "1 / -1" }}><span>What's new (shown to members)</span><strong>{release.release_notes || "—"}</strong></div>
+        </div>
+      )}
+      {draft && (
+        <div className="activity-stats">
+          <label className="auth-field"><span>Latest build code (EAS versionCode)</span>
+            <input type="number" min={1} value={draft.latest_build} onChange={(event) => field("latest_build", Number(event.target.value))} />
+          </label>
+          <label className="auth-field"><span>Version name</span>
+            <input value={draft.latest_label} maxLength={60} onChange={(event) => field("latest_label", event.target.value)} placeholder="1.0.0 (build 23)" />
+          </label>
+          <label className="auth-field"><span>Minimum build code (0 = nobody forced)</span>
+            <input type="number" min={0} value={draft.minimum_build} onChange={(event) => field("minimum_build", Number(event.target.value))} />
+          </label>
+          <label className="auth-field"><span>Download link</span>
+            <input value={draft.download_url} onChange={(event) => field("download_url", event.target.value)} />
+          </label>
+          <label className="auth-field" style={{ gridColumn: "1 / -1" }}><span>What's new (shown to members)</span>
+            <textarea rows={2} maxLength={1000} value={draft.release_notes} onChange={(event) => field("release_notes", event.target.value)} />
+          </label>
+          {draft.minimum_build > 0 && (
+            <p className="inline-alert inline-alert--warning" style={{ gridColumn: "1 / -1" }}>
+              Phones older than build code {draft.minimum_build} will be blocked until they install the update. Only raise this after the new build is published and tested.
+            </p>
+          )}
+          <div className="record-actions" style={{ gridColumn: "1 / -1" }}>
+            <button onClick={() => setDraft(null)} disabled={saving}>Cancel</button>
+            <button className="host-action host-action--primary" onClick={() => void save()} disabled={saving}>
+              {saving ? "Saving…" : "Save"}
+            </button>
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}
+
 export function AppHealthPanel({ session }: { session: Session }) {
   const [data, setData] = useState<AppHealthData | null>(null);
   const [error, setError] = useState("");

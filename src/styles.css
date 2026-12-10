@@ -987,6 +987,7 @@ p.admin-empty { display: block; }
 .duplicate-hosts { padding-top: 18px; border-bottom: 1px solid var(--border); }
 .member-activity .detail-group { margin-top: 0; }
 .inline-alert--warning { background: var(--warning-soft); border-color: #f0d9b0; color: #6d4300; margin: 0; }
+.inline-alert--success { background: var(--success-soft, #e8f6ee); border-color: #bfe3cc; color: #1e6b3d; margin: 0; }
 .activity-stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .activity-stats > div { display: grid; gap: 2px; padding: 10px 12px; border-radius: 10px; background: var(--surface-2); border: 1px solid var(--border); min-width: 0; }
 .activity-stats span { color: var(--faint); font-size: 12px; font-weight: 600; }

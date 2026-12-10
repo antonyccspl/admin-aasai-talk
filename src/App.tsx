@@ -10,7 +10,7 @@ import {
 import type { Session } from "@supabase/supabase-js";
 import { supabase, supabaseConfigured } from "./lib/supabase";
 import { adminRequest, formatDateTime, formatTalkDuration } from "./lib/api";
-import { AppHealthPanel, AuditLogPage, LiveCallsPanel, MemberActivity, TrendsPanel } from "./insights";
+import { AppHealthPanel, AppUpdatesPanel, AuditLogPage, LiveCallsPanel, MemberActivity, TrendsPanel } from "./insights";
 import "./styles.css";
 import {
   Avatar,
@@ -487,7 +487,7 @@ function App() {
           </div>
         </div>
         {section === "Overview" ? (
-          <Overview key={section} session={session} onNavigate={go} />
+          <Overview key={section} session={session} onNavigate={go} canEditAppRelease={adminInfo?.role === "super_admin"} />
         ) : section === "Performance" ? (
           <PerformanceReports key={section} session={session} />
         ) : section === "Admin access" && adminInfo?.role === "super_admin" ? (
@@ -694,7 +694,9 @@ function PortalLoader({
 function Overview({
   session,
   onNavigate,
+  canEditAppRelease = false,
 }: {
+  canEditAppRelease?: boolean;
   session: Session;
   onNavigate: (section: Section) => void;
 }) {
@@ -961,6 +963,7 @@ function Overview({
       </section>
       <LiveCallsPanel session={session} />
       <AppHealthPanel session={session} />
+      <AppUpdatesPanel session={session} canEdit={canEditAppRelease} />
       <section className="panel live-presence-panel">
         <div className="presence-heading">
           <div>
@@ -3142,6 +3145,7 @@ function LiveWorkspace({
   > | null>(null);
   const [hostEditTarget, setHostEditTarget] = useState<Record<string, unknown> | null>(null);
   const [memberEditTarget, setMemberEditTarget] = useState<Record<string, unknown> | null>(null);
+  const [refundTarget, setRefundTarget] = useState<Record<string, unknown> | null>(null);
   const [creatingInstagramHost, setCreatingInstagramHost] = useState(false);
   const toast = useToast();
   const confirm = useConfirm();
@@ -4035,6 +4039,25 @@ function LiveWorkspace({
   const extraControls = (item: Record<string, unknown>) => {
     const id = String(item.id || item.phone || "");
     const disabled = saving === id;
+    if (section === "Call history") {
+      const spent = Number(item.coins_spent) || 0;
+      const refunded = Number(item.refunded_coins) || 0;
+      const finished = !["ringing", "connected"].includes(String(item.status || ""));
+      if (refunded > 0)
+        return (
+          <div className="record-actions">
+            <span className="pill pill--success pill--soft">Refunded {refunded} coins</span>
+          </div>
+        );
+      if (!canCreateHost || spent <= 0 || !finished) return null;
+      return (
+        <div className="record-actions">
+          <button disabled={disabled} onClick={() => { setSelected(null); setRefundTarget(item); }}>
+            Refund coins
+          </button>
+        </div>
+      );
+    }
     const account =
       item.bank_account && typeof item.bank_account === "object"
         ? (item.bank_account as Record<string, unknown>)
@@ -4271,6 +4294,25 @@ function LiveWorkspace({
                   ? "Host approved after assisted setup."
                   : "Host details saved for review.",
               );
+            } finally {
+              setSaving(null);
+            }
+          }}
+        />
+      )}
+      {refundTarget && (
+        <RefundModal
+          item={refundTarget}
+          saving={saving === String(refundTarget.id || "")}
+          onClose={() => setRefundTarget(null)}
+          onSave={async (coins, reason) => {
+            setSaving(String(refundTarget.id || ""));
+            try {
+              const result = await adminRequest(session, "refund_call", { call_id: refundTarget.id, coins, reason });
+              setRefundTarget(null);
+              setSelected(null);
+              await load();
+              toast.success(`Refunded ${coins} coins. The member's new balance is ${Number(result.new_balance) || 0} coins.`);
             } finally {
               setSaving(null);
             }
@@ -5936,6 +5978,88 @@ function QueuePage({ section, query }: { section: Section; query: string }) {
   );
 }
 export default App;
+
+function RefundModal({
+  item,
+  saving,
+  onClose,
+  onSave,
+}: {
+  item: Record<string, unknown>;
+  saving: boolean;
+  onClose: () => void;
+  onSave: (coins: number, reason: string) => Promise<void>;
+}) {
+  const spent = Number(item.coins_spent) || 0;
+  const [coins, setCoins] = useState(String(spent));
+  const [reason, setReason] = useState("");
+  const [saveError, setSaveError] = useState("");
+  const amount = Number(coins);
+  const problems = [
+    !Number.isInteger(amount) || amount < 1 ? "Enter a whole number of coins." : "",
+    amount > spent ? `You can refund at most ${spent} coins for this call.` : "",
+    reason.trim().length < 5 ? "Give a reason for the refund (at least 5 characters)." : "",
+  ].filter(Boolean);
+  const submit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (problems.length || saving) return;
+    setSaveError("");
+    try {
+      await onSave(amount, reason.trim());
+    } catch (cause) {
+      setSaveError(cause instanceof Error ? cause.message : "Unable to refund this call.");
+    }
+  };
+  const minutes = Math.ceil((Number(item.duration_seconds) || 0) / 60);
+  return (
+    <div className="drawer-backdrop" role="presentation" onMouseDown={() => { if (!saving) onClose(); }}>
+      <section
+        className="record-drawer instagram-host-drawer"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Refund coins"
+        onMouseDown={(event) => event.stopPropagation()}
+      >
+        <header>
+          <div>
+            <p className="eyebrow">REFUND COINS</p>
+            <h2>{String(item.caller_name || item.caller_phone || "Member")}</h2>
+          </div>
+          <button className="drawer-close" onClick={onClose} aria-label="Close" disabled={saving}>×</button>
+        </header>
+        <form className="detail-card assisted-host-onboarding" onSubmit={(event) => void submit(event)}>
+          <div className="host-onboarding-notice">
+            <span aria-hidden="true">◈</span>
+            <p>
+              {String(item.call_type || "audio") === "video" ? "Video" : "Audio"} call with {String(item.host_name || item.host_phone || "a Host")}
+              {minutes ? ` · ${minutes} min` : ""} · {spent} coins spent. The coins go back to the member's wallet straight away.
+              The Host's earnings are not changed. A call can be refunded only once, and the refund is recorded in the audit log.
+            </p>
+          </div>
+          <section className="host-onboarding-section">
+            <div className="host-onboarding-grid">
+              <label className="auth-field">
+                <span>Coins to refund (max {spent})</span>
+                <input type="number" min={1} max={spent} step={1} value={coins} onChange={(event) => setCoins(event.target.value)} required />
+              </label>
+              <label className="auth-field">
+                <span>Reason</span>
+                <textarea value={reason} onChange={(event) => setReason(event.target.value)} maxLength={300} rows={3} placeholder="For example: call dropped after 10 seconds" required />
+              </label>
+            </div>
+          </section>
+          {(saveError || problems.length > 0) && <p className="inline-alert">{saveError || problems[0]}</p>}
+          <div className="record-actions">
+            <button type="button" onClick={onClose} disabled={saving}>Cancel</button>
+            <button type="submit" className="host-action host-action--primary" disabled={saving || problems.length > 0}>
+              {saving ? "Refunding…" : `Refund ${Number.isInteger(amount) && amount > 0 ? amount : ""} coins`}
+            </button>
+          </div>
+        </form>
+      </section>
+    </div>
+  );
+}
 
 function MemberEditModal({
   item,
