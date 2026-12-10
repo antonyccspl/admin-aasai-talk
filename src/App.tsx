@@ -3475,6 +3475,15 @@ function LiveWorkspace({
       if (status === "new" && canCreateHost)
         return (
           <div className="record-actions host-record-actions">
+            {/* Someone who signed up as female by mistake can be corrected
+                here; once saved as male they move to the Users list. */}
+            <button
+              className="host-action"
+              onClick={() => setMemberEditTarget({ ...profile(item), phone: item.phone })}
+              disabled={disabled}
+            >
+              Edit details
+            </button>
             <button
               className="host-action host-action--primary"
               onClick={() => setHostAssistTarget(item)}
