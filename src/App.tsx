@@ -5006,32 +5006,30 @@ function HostEditModal({
     !!(pan || aadhaar || panFile || aadhaarFile) ||
     panVerified !== (compliance.pan_verified === true) ||
     aadhaarVerified !== (compliance.aadhaar_verified === true);
-  const ready =
-    name.trim().length >= 2 &&
-    name.trim().length <= 50 &&
-    /^[A-Za-z0-9_]{3,20}$/.test(username.trim()) &&
-    isAdultHostDateOfBirth(dateOfBirth) &&
-    city.trim().length >= 2 &&
-    city.trim().length <= 80 &&
-    bio.trim().length >= 12 &&
-    bio.trim().length <= 500 &&
-    languages.length >= 1 &&
-    languages.length <= 4 &&
-    interests.length >= 1 &&
-    interests.length <= 6 &&
-    (audio || video) &&
-    (!acceptingAudioCalls || audio) &&
-    (!acceptingVideoCalls || video) &&
-    (!!profile.avatar_url || !!photo) &&
-    (!photo || photoAttested) &&
-    (!identityReviewRequired || identityAttested) &&
-    (!photo || isValidHostUpload(photo, hostPhotoTypes, 5 * 1024 * 1024)) &&
-    (!aadhaarFile || isValidHostUpload(aadhaarFile, hostDocumentTypes, 10 * 1024 * 1024)) &&
-    (!panFile || isValidHostUpload(panFile, hostDocumentTypes, 10 * 1024 * 1024)) &&
-    ((!pan && !panFile) || (/^[A-Z]{5}[0-9]{4}[A-Z]$/.test(pan) && !!panFile)) &&
-    ((!aadhaar && !aadhaarFile) || (/^\d{12}$/.test(aadhaar) && !!aadhaarFile)) &&
-    payoutValid &&
-    (!newPhone.trim() || /^\+91\d{10}$/.test(newPhone.trim()));
+  // Each rule matches the server. The first unmet one is shown under the
+  // form, so it is always clear why Save is not available.
+  const problems = [
+    name.trim().length < 2 || name.trim().length > 50 ? "Enter a display name between 2 and 50 characters." : "",
+    !/^[A-Za-z0-9_]{3,20}$/.test(username.trim()) ? "Use a 3–20 character username with letters, numbers, or underscores." : "",
+    !isAdultHostDateOfBirth(dateOfBirth) ? "Enter a valid date of birth. The Host must be 18 or older." : "",
+    city.trim().length < 2 || city.trim().length > 80 ? "Enter a city between 2 and 80 characters." : "",
+    bio.trim().length > 500 ? "Keep the bio to 500 characters or fewer." : "",
+    languages.length < 1 || languages.length > 4 ? "Choose 1 to 4 languages." : "",
+    interests.length < 1 || interests.length > 6 ? "Choose 1 to 6 interests." : "",
+    !audio && !video ? "Enable audio calls, video calls, or both." : "",
+    (acceptingAudioCalls && !audio) || (acceptingVideoCalls && !video) ? "A Host can only accept call types that are enabled." : "",
+    !profile.avatar_url && !photo ? "Add a profile photo." : "",
+    photo && !isValidHostUpload(photo, hostPhotoTypes, 5 * 1024 * 1024) ? "Choose a JPG, PNG, or WEBP photo smaller than 5 MB." : "",
+    photo && !photoAttested ? "Confirm you reviewed the new photo." : "",
+    aadhaarFile && !isValidHostUpload(aadhaarFile, hostDocumentTypes, 10 * 1024 * 1024) ? "Choose an Aadhaar image or PDF smaller than 10 MB." : "",
+    panFile && !isValidHostUpload(panFile, hostDocumentTypes, 10 * 1024 * 1024) ? "Choose a PAN image or PDF smaller than 10 MB." : "",
+    (pan || panFile) && !(/^[A-Z]{5}[0-9]{4}[A-Z]$/.test(pan) && !!panFile) ? "To replace the PAN, enter a valid PAN number and choose its document." : "",
+    (aadhaar || aadhaarFile) && !(/^\d{12}$/.test(aadhaar) && !!aadhaarFile) ? "To replace the Aadhaar, enter the 12-digit number and choose its document." : "",
+    identityReviewRequired && !identityAttested ? "Confirm you reviewed the identity details and documents." : "",
+    !payoutValid ? "Check the payout details: method, account holder name, and a valid UPI ID or bank account and IFSC." : "",
+    newPhone.trim() && !/^\+91\d{10}$/.test(newPhone.trim()) ? "Enter the new phone number as +91 followed by 10 digits." : "",
+  ].filter(Boolean);
+  const ready = problems.length === 0;
   const toggleOption = (
     current: string[],
     value: string,
@@ -5126,7 +5124,7 @@ function HostEditModal({
               <label className="auth-field"><span>Date of birth</span><input type="date" value={dateOfBirth} max={maximumHostDateOfBirth()} onChange={(event) => setDateOfBirth(event.target.value)} required /></label>
               <label className="auth-field"><span>City</span><input value={city} onChange={(event) => setCity(event.target.value)} maxLength={80} required /></label>
             </div>
-            <label className="auth-field"><span>Bio</span><textarea value={bio} onChange={(event) => setBio(event.target.value)} rows={3} maxLength={500} required /></label>
+            <label className="auth-field"><span>Bio</span><textarea value={bio} onChange={(event) => setBio(event.target.value)} rows={3} maxLength={500} /></label>
             <div>
               <p className="host-choice-label">Languages · choose 1–4</p>
               <div className="host-choice-grid">
@@ -5201,6 +5199,7 @@ function HostEditModal({
               <label className="host-choice"><input type="checkbox" checked={aadhaarVerified} disabled={!identityAttested && !aadhaarVerified} onChange={(event) => setAadhaarVerified(event.target.checked)} />Aadhaar verified</label>
             </div>
           </section>
+          {!saveError && problems.length > 0 && <p className="login-message" role="status">{problems[0]}</p>}
           {saveError && <p className="login-message" role="alert">{saveError}</p>}
           <div className="host-onboarding-footer">
             <button type="button" className="outline-button" onClick={onClose} disabled={saving}>Cancel</button>
