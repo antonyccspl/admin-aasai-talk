@@ -984,6 +984,7 @@ p.admin-empty { display: block; }
 
 /* ---------- Member activity (drawer) ---------- */
 .member-activity { display: grid; gap: 12px; padding: 0 22px 22px; }
+.duplicate-hosts { padding-top: 18px; border-bottom: 1px solid var(--border); }
 .member-activity .detail-group { margin-top: 0; }
 .inline-alert--warning { background: var(--warning-soft); border-color: #f0d9b0; color: #6d4300; margin: 0; }
 .activity-stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
@@ -1054,3 +1055,11 @@ p.admin-empty { display: block; }
   .live-call__people > div { flex: 1; }
   .live-call__people > .icon { flex-shrink: 0; }
 }
+
+.duplicate-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.duplicate-list li { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 10px; background: var(--surface-2); border: 1px solid var(--border); }
+.duplicate-list li > div { display: grid; gap: 2px; flex: 1; min-width: 0; }
+.duplicate-list li span { color: var(--faint); font-size: 12px; overflow-wrap: anywhere; }
+.duplicate-list .duplicate-reasons { color: var(--text); font-weight: 600; }
+.duplicate-list button { flex: none; min-height: 32px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface); color: var(--text); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
+.duplicate-list button:hover { background: var(--surface-2); }

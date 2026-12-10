@@ -3415,6 +3415,9 @@ function LiveWorkspace({
       return value === "processing" ? "In review" : value[0].toUpperCase() + value.slice(1);
     return value === "archived" ? "Deleted" : value;
   };
+  type DuplicateMatch = { phone: string; name: string; status: string; reasons: string[] };
+  const duplicatesOf = (item: Record<string, unknown>): DuplicateMatch[] =>
+    Array.isArray(item.possible_duplicates) ? (item.possible_duplicates as DuplicateMatch[]) : [];
   const statusLabel = (status: string) =>
     section === "Account deletions"
       ? status === "processing"
@@ -4610,6 +4613,14 @@ function LiveWorkspace({
                             {paymentStatus(item).label}
                           </span>
                         )}
+                        {section === "Hosts" && duplicatesOf(item).length > 0 && (
+                          <span
+                            className="pill pill--warning pill--soft"
+                            title={duplicatesOf(item).map((match) => `${match.name || match.phone} · ${match.reasons.join(", ")}`).join("\n")}
+                          >
+                            Possible duplicate
+                          </span>
+                        )}
                         {showPeople && item.is_online === true && (
                           <span className="pill pill--success pill--soft">Online</span>
                         )}
@@ -4740,6 +4751,40 @@ function LiveWorkspace({
                 <Icon name="close" />
               </button>
             </header>
+            {section === "Hosts" && duplicatesOf(selected).length > 0 && (
+              <section className="member-activity duplicate-hosts">
+                <h3 className="detail-group">Possible duplicate accounts</h3>
+                <p className="inline-alert inline-alert--warning">
+                  These accounts look like the same person. Compare them before you restore one or delete one permanently.
+                </p>
+                <ul className="duplicate-list">
+                  {duplicatesOf(selected).map((match) => {
+                    const other = items.find((entry) => String(entry.phone) === match.phone);
+                    const label =
+                      match.status === "archived"
+                        ? "Deleted"
+                        : match.status === "new"
+                          ? "Not a Host yet"
+                          : statusLabel(match.status);
+                    return (
+                      <li key={match.phone}>
+                        <div>
+                          <strong>{match.name || "No name"}</strong>
+                          <span>{match.phone}</span>
+                          <span className="duplicate-reasons">{match.reasons.join(" · ")}</span>
+                        </div>
+                        <StatusPill status={match.status} label={label} />
+                        {other && (
+                          <button type="button" onClick={() => setSelected(other)}>
+                            Open
+                          </button>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+              </section>
+            )}
             <RecordDetails section={section} item={selected} open />
             {(section === "Users" || section === "Hosts") &&
               /^\+\d{8,15}$/.test(String(selected.phone || "")) && (
