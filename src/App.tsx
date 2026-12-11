@@ -1248,6 +1248,8 @@ function AdminAccess({ session }: { session: Session }) {
   >("support");
   const [newPages, setNewPages] = useState<Section[]>(rolePages.support);
   const [creating, setCreating] = useState(false);
+  const [createOpen, setCreateOpen] = useState(false);
+  const [managing, setManaging] = useState<string | null>(null);
   const call = async (
     action: string,
     payload: Record<string, unknown> = {},
@@ -1368,6 +1370,7 @@ function AdminAccess({ session }: { session: Session }) {
       setNewPassword("");
       setNewRole("support");
       setNewPages(rolePages.support);
+      setCreateOpen(false);
       toast.success("Staff admin created. Share the temporary password privately.");
     } catch (error) {
       toast.error(
@@ -1389,127 +1392,253 @@ function AdminAccess({ session }: { session: Session }) {
         ? pages.filter((value) => value !== page)
         : [...pages, page],
     );
+  const roleNames: Record<string, string> = {
+    super_admin: "Super Admin",
+    finance_admin: "Finance Admin",
+    moderator: "Moderator",
+    support: "Support",
+  };
+  const statusOf = (account: AdminAccount) =>
+    account.role === "super_admin"
+      ? { key: "super", label: "Super Admin", tone: "info" }
+      : !account.role
+        ? { key: "awaiting", label: "Awaiting approval", tone: "warning" }
+        : account.active
+          ? { key: "active", label: "Active", tone: "success" }
+          : { key: "off", label: "Access off", tone: "muted" };
+  const pagesOf = (account: AdminAccount) =>
+    account.role === "super_admin"
+      ? "Every page"
+      : account.page_access?.length
+        ? account.page_access.join(", ")
+        : account.role
+          ? rolePages[account.role].join(", ")
+          : "None yet";
+  const asAccount = (item: Record<string, unknown>) => item as unknown as AdminAccount;
+  const managed = accounts.find((account) => account.id === managing) || null;
+  const closeCreate = () => {
+    if (creating) return;
+    setCreateOpen(false);
+  };
+  const columns: Column[] = [
+    {
+      key: "account", label: "Account", primary: true,
+      render: (item) => {
+        const account = asAccount(item);
+        return (
+          <span className="data-table__person">
+            <Avatar name={account.email || "?"} size={34} />
+            <span>
+              <strong>{account.email || "No email"}</strong>
+              {!account.email_confirmed_at && <small className="text-warning">Email not confirmed</small>}
+            </span>
+          </span>
+        );
+      },
+      sortValue: (item) => String(item.email || "").toLowerCase(),
+      exportValue: (item) => String(item.email || ""),
+    },
+    {
+      key: "role", label: "Role",
+      render: (item) => {
+        const role = asAccount(item).role;
+        return role ? <span className={`pill pill--soft ${role === "super_admin" ? "pill--info" : ""}`}>{roleNames[role]}</span> : <span className="text-muted">No role yet</span>;
+      },
+      sortValue: (item) => roleNames[String(item.role)] || "",
+      exportValue: (item) => roleNames[String(item.role)] || "",
+    },
+    {
+      key: "pages", label: "Pages", hideBelow: "md",
+      render: (item) => {
+        const account = asAccount(item);
+        const text = pagesOf(account);
+        return <span className="access-pages" title={text}>{text}</span>;
+      },
+      exportValue: (item) => pagesOf(asAccount(item)),
+    },
+    {
+      key: "status", label: "Status",
+      render: (item) => {
+        const status = statusOf(asAccount(item));
+        return <StatusPill status={status.label} tone={status.tone} />;
+      },
+      sortValue: (item) => statusOf(asAccount(item)).label,
+      exportValue: (item) => statusOf(asAccount(item)).label,
+    },
+    {
+      key: "created", label: "Created", nowrap: true, hideBelow: "lg", sortFirst: "desc",
+      render: (item) => formatDateTime(String(item.created_at || "")),
+      sortValue: (item) => String(item.created_at || ""),
+      exportValue: (item) => formatDateTime(String(item.created_at || "")),
+    },
+  ];
+  const filters: Filter[] = [
+    {
+      key: "role", label: "All roles",
+      options: [...Object.entries(roleNames).map(([value, label]) => ({ value, label })), { value: "none", label: "No role yet" }],
+      match: (item, value) => (value === "none" ? !item.role : item.role === value),
+    },
+    {
+      key: "status", label: "All statuses",
+      options: [
+        { value: "active", label: "Active" },
+        { value: "awaiting", label: "Awaiting approval" },
+        { value: "off", label: "Access off" },
+        { value: "super", label: "Super Admin" },
+      ],
+      match: (item, value) => statusOf(asAccount(item)).key === value,
+    },
+  ];
   return (
     <div className="admin-access-stack">
       <SuperAdminSecurity session={session} />
-      <div className="panel admin-access-page">
-        <div className="panel-heading">
-          <div>
-            <p className="eyebrow">SUPER ADMIN ONLY</p>
-            <h2>Admin access</h2>
-            <p>
-              Create staff accounts, select their role, and choose the pages
-              they may access.
-            </p>
+      <section className="panel live-workspace">
+        <div className="workspace-heading">
+          <p className="workspace-heading__text">
+            Staff who can sign in to this portal. Only the Super Admin can create staff accounts, choose their role and pick the pages they may open.
+          </p>
+          <div className="workspace-heading-actions">
+            <button className="btn btn--ghost btn--sm" onClick={() => void load()} disabled={loading || creating} aria-label="Refresh">
+              <Icon name="refresh" size={15} />
+              <span className="hide-sm">Refresh</span>
+            </button>
+            <button className="btn btn--primary btn--sm" onClick={() => setCreateOpen(true)} disabled={creating}>
+              <Icon name="plus" size={15} /> New staff admin
+            </button>
           </div>
-          <button
-            className="outline-button"
-            onClick={() => void load()}
-            disabled={loading || creating}
-          >
-            Refresh
-          </button>
         </div>
-        <form
-          className="create-admin-form"
-          onSubmit={(event) => void create(event)}
-        >
-          <label>
-            <span>Staff email</span>
-            <input
-              value={newEmail}
-              onChange={(event) => setNewEmail(event.target.value)}
-              type="email"
-              placeholder="staff@example.com"
-              required
-              disabled={creating}
-            />
-          </label>
-          <label>
-            <span>Temporary password</span>
-            <input
-              value={newPassword}
-              onChange={(event) => setNewPassword(event.target.value)}
-              type="password"
-              minLength={8}
-              placeholder="At least 8 characters"
-              required
-              disabled={creating}
-            />
-          </label>
-          <label>
-            <span>Role</span>
-            <select
-              value={newRole}
-              onChange={(event) =>
-                changeRole(
-                  event.target.value as
-                    "finance_admin" | "moderator" | "support",
-                )
-              }
-              disabled={creating}
-            >
-              <option value="support">Support</option>
-              <option value="moderator">Moderator</option>
-              <option value="finance_admin">Finance Admin</option>
-            </select>
-          </label>
-          <button
-            className="primary-button"
-            type="submit"
-            disabled={creating || newPassword.length < 8 || !newPages.length}
-          >
-            {creating ? "Creating…" : "Create admin"}
-          </button>
-          <fieldset className="page-access-picker">
-            <legend>Page access for this role</legend>
-            {rolePages[newRole].map((page) => (
-              <label key={page}>
-                <input
-                  type="checkbox"
-                  checked={newPages.includes(page)}
-                  onChange={() => toggleNewPage(page)}
-                  disabled={creating}
-                />
-                {page}
-              </label>
-            ))}
-          </fieldset>
-        </form>
         {message && (
           <p className="inline-alert" role="alert">
             <Icon name="alert" size={16} /> {message}
           </p>
         )}
-        {loading ? (
+        {loading && !accounts.length ? (
           <PortalLoader label="Loading staff access" compact />
         ) : (
-          <div className="admin-list">
-            {accounts.map((account) => (
-              <AdminAccountRow
-                key={account.id}
-                account={account}
-                saving={saving === account.id}
-                onAssign={(role, pages) =>
-                  void assign(
-                    account.id,
-                    role,
-                    pages,
-                    true,
-                    account.active ? "Role and page access updated." : "Access approved.",
-                  )
-                }
-                onSetActive={(active) => void setActive(account, active)}
-                onResetPassword={(password) => resetPassword(account.id, password)}
-              />
-            ))}
-          </div>
+          <DataTable
+            rows={accounts as unknown as Record<string, unknown>[]}
+            rowKey={(item) => String(item.id)}
+            columns={columns}
+            filters={filters}
+            searchText={(item) => [item.email, roleNames[String(item.role)], pagesOf(asAccount(item))].join(" ")}
+            searchPlaceholder="Search email, role or page"
+            defaultSort={{ key: "created", dir: "desc" }}
+            noun={["account", "accounts"]}
+            exportName="admin-access"
+            onOpen={(item) => {
+              if (item.role !== "super_admin") setManaging(String(item.id));
+            }}
+            actions={(item) => {
+              const account = asAccount(item);
+              if (account.role === "super_admin") return <span className="action-complete">Full access</span>;
+              return (
+                <div className="record-actions">
+                  <button className="host-action host-action--primary" onClick={() => setManaging(account.id)} disabled={saving === account.id}>
+                    {account.role ? "Manage" : "Review"}
+                  </button>
+                  {account.role && (
+                    <button
+                      className={`host-action ${account.active ? "host-action--inactive" : "host-action--activate"}`}
+                      onClick={() => void setActive(account, !account.active)}
+                      disabled={saving === account.id}
+                    >
+                      {account.active ? "Turn off access" : "Turn on access"}
+                    </button>
+                  )}
+                </div>
+              );
+            }}
+            summary={(rows) => {
+              const list = rows.map(asAccount);
+              const awaiting = list.filter((account) => statusOf(account).key === "awaiting").length;
+              return [
+                { label: "Staff accounts", value: count(list.length), note: "including the Super Admin" },
+                { label: "Active", value: count(list.filter((account) => statusOf(account).key === "active").length), tone: "success" },
+                { label: "Awaiting approval", value: count(awaiting), tone: awaiting ? "warning" : undefined },
+                { label: "Access off", value: count(list.filter((account) => statusOf(account).key === "off").length), note: "Cannot sign in" },
+              ];
+            }}
+          />
         )}
-      </div>
+      </section>
+      {createOpen && (
+        <div className="drawer-backdrop" role="presentation" onMouseDown={closeCreate}>
+          <section className="record-drawer" role="dialog" aria-modal="true" aria-label="New staff admin" onMouseDown={(event) => event.stopPropagation()}>
+            <header>
+              <div>
+                <p className="eyebrow">SUPER ADMIN ONLY</p>
+                <h2>New staff admin</h2>
+              </div>
+              <button className="drawer-close" onClick={closeCreate} aria-label="Close" disabled={creating}>×</button>
+            </header>
+            <form className="detail-card pack-form" onSubmit={(event) => void create(event)}>
+              <label className="auth-field pack-form__wide">
+                <span>Staff email</span>
+                <input value={newEmail} onChange={(event) => setNewEmail(event.target.value)} type="email" placeholder="staff@example.com" required disabled={creating} />
+              </label>
+              <label className="auth-field">
+                <span>Temporary password</span>
+                <input value={newPassword} onChange={(event) => setNewPassword(event.target.value)} type="password" minLength={8} placeholder="At least 8 characters" required disabled={creating} autoComplete="new-password" />
+              </label>
+              <label className="auth-field">
+                <span>Role</span>
+                <select value={newRole} onChange={(event) => changeRole(event.target.value as "finance_admin" | "moderator" | "support")} disabled={creating}>
+                  <option value="support">Support</option>
+                  <option value="moderator">Moderator</option>
+                  <option value="finance_admin">Finance Admin</option>
+                </select>
+              </label>
+              <fieldset className="page-access-picker pack-form__wide">
+                <legend>Pages this person can open</legend>
+                {rolePages[newRole].map((page) => (
+                  <label key={page}>
+                    <input type="checkbox" checked={newPages.includes(page)} onChange={() => toggleNewPage(page)} disabled={creating} />
+                    {page}
+                  </label>
+                ))}
+              </fieldset>
+              <p className="regular-pack-rate pack-form__wide">
+                Share the temporary password with them privately. They can change it after signing in.
+              </p>
+              <div className="record-actions pack-form__wide">
+                <button type="button" onClick={closeCreate} disabled={creating}>Cancel</button>
+                <button className="host-action host-action--primary" type="submit" disabled={creating || newPassword.length < 8 || !newPages.length}>
+                  {creating ? "Creating…" : "Create admin"}
+                </button>
+              </div>
+            </form>
+          </section>
+        </div>
+      )}
+      {managed && (
+        <div className="drawer-backdrop" role="presentation" onMouseDown={() => { if (saving !== managed.id) setManaging(null); }}>
+          <section className="record-drawer" role="dialog" aria-modal="true" aria-label="Manage staff access" onMouseDown={(event) => event.stopPropagation()}>
+            <header>
+              <div>
+                <p className="eyebrow">{managed.role ? "MANAGE STAFF ACCESS" : "REVIEW ACCESS REQUEST"}</p>
+                <h2>{managed.email}</h2>
+                <StatusPill status={statusOf(managed).label} tone={statusOf(managed).tone} />
+              </div>
+              <button className="drawer-close" onClick={() => setManaging(null)} aria-label="Close" disabled={saving === managed.id}>×</button>
+            </header>
+            <AdminAccountEditor
+              key={managed.id}
+              account={managed}
+              saving={saving === managed.id}
+              onAssign={(role, pages) =>
+                void assign(managed.id, role, pages, true, managed.active ? "Role and page access updated." : "Access approved.")
+              }
+              onSetActive={(active) => void setActive(managed, active)}
+              onResetPassword={(password) => resetPassword(managed.id, password)}
+            />
+          </section>
+        </div>
+      )}
     </div>
   );
 }
-function AdminAccountRow({
+function AdminAccountEditor({
+
   account,
   saving,
   onAssign,
@@ -1531,7 +1660,6 @@ function AdminAccountRow({
     account.page_access?.length ? account.page_access : rolePages[startingRole],
   );
   const [password, setPassword] = useState("");
-  const [expanded, setExpanded] = useState(false);
   useEffect(() => {
     if (account.role && account.role !== "super_admin") setRole(account.role);
     setPages(
@@ -1552,43 +1680,12 @@ function AdminAccountRow({
         ? current.filter((value) => value !== page)
         : [...current, page],
     );
-  const status = isSuperAdmin
-    ? { label: "Super Admin", tone: "info" }
-    : !account.role
-      ? { label: "Awaiting approval", tone: "warning" }
-      : account.active
-        ? { label: "Active", tone: "success" }
-        : { label: "Access off", tone: "muted" };
+  if (isSuperAdmin) return null;
   return (
-    <article className={`admin-account-row ${expanded ? "is-open" : ""}`}>
-      <div className="admin-account-row__summary">
-        <Avatar name={account.email || "?"} size={38} />
-        <div>
-          <strong>{account.email || "No email"}</strong>
-          <span>
-            {isSuperAdmin
-              ? "Full access to every page"
-              : `${account.role ? account.role.replace("_", " ") : "No role yet"} · ${
-                  (account.page_access?.length || 0) > 0
-                    ? `${account.page_access.length} pages`
-                    : "default pages"
-                }`}
-            {!account.email_confirmed_at && " · email not confirmed"}
-          </span>
-        </div>
-        <StatusPill status={status.label} tone={status.tone} />
-        {!isSuperAdmin && (
-          <button
-            className="btn btn--ghost btn--sm"
-            onClick={() => setExpanded((open) => !open)}
-            aria-expanded={expanded}
-          >
-            {expanded ? "Close" : "Manage"}
-          </button>
-        )}
-      </div>
-      {!isSuperAdmin && expanded && (
-        <div className="admin-account-row__editor">
+        <div className="detail-card admin-account-editor">
+          {!account.email_confirmed_at && (
+            <p className="inline-alert">This person has not confirmed their email yet. You can approve access after they confirm it.</p>
+          )}
           <div className="role-action">
             <label className="field">
               <span>Role</span>
@@ -1661,8 +1758,6 @@ function AdminAccountRow({
             </button>
           </div>
         </div>
-      )}
-    </article>
   );
 }
 function SpecialOffers({ session }: { session: Session }) {
