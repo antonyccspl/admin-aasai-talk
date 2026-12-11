@@ -3049,6 +3049,20 @@ function RecordDetails({
               ),
             ],
           ];
+  if (section === "Users" && String(item.account_status || "") === "archived")
+    rows.unshift(
+      ["#Deleted account", null],
+      ["Original number", item.original_phone || "Not recorded"],
+      ["Archive ID", item.phone],
+      ["Deletion reason", item.deletion_reason],
+      ["Details from the member", item.deletion_details],
+      ["Deletion requested", formatDateTime(String(item.deletion_requested_at || ""))],
+      ["Deleted on", formatDateTime(String(item.deleted_at || ""))],
+      [
+        "What was kept",
+        "The name, photo, date of birth and other personal details were erased at the member’s request. Wallet, call, payment and safety records are kept under the archive ID. The original number is free to sign up again as a new account.",
+      ],
+    );
   if (section === "Hosts")
     rows.push(
       ["#Availability and calls", null],
@@ -4651,6 +4665,7 @@ function LiveWorkspace({
         columns={[
           ...nameColumns("Member", (item) => (
             <>
+              {typeof item.original_phone === "string" && item.original_phone && <small>Was {item.original_phone}</small>}
               {item.is_host === true && <span className="pill pill--info pill--soft">Host</span>}
               {duplicateBadge(item)}
             </>
@@ -4711,7 +4726,7 @@ function LiveWorkspace({
           },
         ]}
         dateFilter={{ label: "Joined any time", value: (item) => item.created_at }}
-        searchText={(item) => [personName(item), personPhone(item), item.username, item.city].join(" ")}
+        searchText={(item) => [personName(item), personPhone(item), item.original_phone, item.username, item.city].join(" ")}
         searchPlaceholder="Search name, phone, username or city"
         initialSearch={query}
         defaultSort={{ key: "joined", dir: "desc" }}
