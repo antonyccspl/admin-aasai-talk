@@ -12,6 +12,7 @@ import { supabase, supabaseConfigured } from "./lib/supabase";
 import { adminRequest, formatDateTime, formatTalkDuration } from "./lib/api";
 import { AppHealthPanel, AppUpdatesPanel, AuditLogPage, LiveCallsPanel, MemberActivity, TrendsPanel } from "./insights";
 import { PaymentsTable } from "./payments-table";
+import { DataTable, optionsFrom, type Column, type Filter } from "./data-table";
 import "./styles.css";
 import {
   Avatar,
@@ -4275,6 +4276,512 @@ function LiveWorkspace({
       );
     return null;
   };
+  // ---------- Table pages (Payments, Support, Account deletions, Users, Hosts) ----------
+  const tableSection = (["Payments", "Support", "Account deletions", "Users", "Hosts"] as Section[]).includes(section);
+  const words = (value: string) => {
+    const text = value.replaceAll("_", " ");
+    return text ? text[0].toUpperCase() + text.slice(1) : "—";
+  };
+  const when = (value: unknown) => (value ? formatDateTime(String(value)) : "");
+  const isoOf = (value: unknown) => (typeof value === "string" ? value : "");
+  const personStatusLabel = (item: Record<string, unknown>) => {
+    if (section === "Hosts") {
+      const status = String(item.status || "");
+      return status === "new" ? (item.is_new ? "New today" : "Not a Host yet") : words(status);
+    }
+    const status = String(item.account_status || "active");
+    return status === "archived" ? "Deleted" : words(status);
+  };
+  const presenceKey = (item: Record<string, unknown>) =>
+    item.is_in_call === true
+      ? "in-call"
+      : item.call_status_unconfirmed === true
+        ? "call-unconfirmed"
+        : item.is_online === true
+          ? "online"
+          : "offline";
+  const presenceText = (item: Record<string, unknown>) => {
+    const key = presenceKey(item);
+    if (key === "in-call") return "In a call";
+    if (key === "call-unconfirmed") return "Call not verified";
+    if (item.incoming_call === true) return "Incoming call";
+    if (key === "online") return "Online";
+    return item.last_seen_at ? `Active ${relativeTime(String(item.last_seen_at))}` : "Not seen yet";
+  };
+  const presenceCell = (item: Record<string, unknown>) => {
+    const key = presenceKey(item);
+    const text = presenceText(item);
+    if (key === "offline" && item.incoming_call !== true) return <span className="muted">{text}</span>;
+    const tone = key === "in-call" ? "info" : key === "online" ? "success" : "warning";
+    return <span className={`pill pill--${tone} pill--soft`}>{text}</span>;
+  };
+  const presenceTableFilter: Filter = {
+    key: "presence",
+    label: "Any presence",
+    options: [
+      { value: "online", label: "Online now" },
+      { value: "offline", label: "Offline" },
+      { value: "in-call", label: "In a call" },
+      { value: "call-unconfirmed", label: "Call not verified" },
+    ],
+    match: (item, value) => presenceKey(item) === value,
+  };
+  const personName = (item: Record<string, unknown>) =>
+    String(profile(item).display_name || item.display_name || item.phone || "Unknown");
+  const personPhone = (item: Record<string, unknown>) => String(item.phone || profile(item).phone || "");
+  const personPhoto = (item: Record<string, unknown>) => {
+    const application =
+      item.application_profile && typeof item.application_profile === "object"
+        ? (item.application_profile as Record<string, unknown>)
+        : {};
+    return application.photo_preview_url || application.photo || profile(item).avatar_url || item.avatar_url;
+  };
+  const personCell = (item: Record<string, unknown>, badges?: ReactNode) => (
+    <span className="data-table__person">
+      <span className="record-row__avatar">
+        <Avatar name={personName(item)} src={personPhoto(item)} size={34} />
+        {item.is_online === true && <span className="presence-dot" />}
+      </span>
+      <span>
+        <strong>{personName(item)}</strong>
+        <small>{personPhone(item)}</small>
+        {badges}
+      </span>
+    </span>
+  );
+  const duplicateBadge = (item: Record<string, unknown>) =>
+    duplicatesOf(item).length > 0 ? (
+      <span
+        className="pill pill--warning pill--soft"
+        title={duplicatesOf(item).map((match) => `${match.name || match.phone} · ${match.reasons.join(", ")}`).join("\n")}
+      >
+        Possible duplicate
+      </span>
+    ) : null;
+  const rowActions = (item: Record<string, unknown>) => (
+    <div className="record-control-stack">
+      {controls(item)}
+      {extraControls(item)}
+    </div>
+  );
+  const daysUntil = (value: unknown) => {
+    const time = typeof value === "string" ? Date.parse(value) : NaN;
+    return Number.isNaN(time) ? null : Math.ceil((time - Date.now()) / 86400000);
+  };
+  const staleTicket = (item: Record<string, unknown>) =>
+    String(item.status) !== "resolved" &&
+    Date.now() - Date.parse(String(item.updated_at || item.created_at || "")) > 86400000;
+  const nameSort = (item: Record<string, unknown>) => personName(item).toLowerCase();
+  const nameColumns = (label: string, badges: (item: Record<string, unknown>) => ReactNode): Column[] => [
+    {
+      key: "name", label, primary: true,
+      render: (item) => personCell(item, badges(item)),
+      sortValue: nameSort,
+      exportValue: personName,
+    },
+    { key: "phone", label: "Phone", exportOnly: true, render: () => null, exportValue: personPhone },
+  ];
+  const statusTableFilter = (value: (item: Record<string, unknown>) => string, label: (status: string) => string): Filter => ({
+    key: "status",
+    label: "All statuses",
+    options: optionsFrom(items, value, label),
+    match: (item, chosen) => value(item) === chosen,
+  });
+
+  let tableView: ReactNode = null;
+  if (section === "Payments")
+    tableView = <PaymentsTable items={items} statusOf={paymentStatus} onOpen={setSelected} initialSearch={query} />;
+  else if (section === "Hosts") {
+    const payoutState = (item: Record<string, unknown>) => {
+      const account = item.bank_account && typeof item.bank_account === "object" ? (item.bank_account as Record<string, unknown>) : null;
+      const status = String(account?.status || "");
+      return status === "verified" ? "verified" : status === "pending_verification" ? "check" : status === "rejected" ? "rejected" : "none";
+    };
+    const payoutLabel = { verified: "Verified", check: "Needs checking", rejected: "Rejected", none: "Not added" } as Record<string, string>;
+    const callTypes = (item: Record<string, unknown>) => {
+      const application = item.application_profile && typeof item.application_profile === "object" ? (item.application_profile as Record<string, unknown>) : {};
+      return [application.audio !== false ? "Audio" : "", application.video === true ? "Video" : ""].filter(Boolean).join(" · ") || "—";
+    };
+    const hostStatus = (item: Record<string, unknown>) => String(item.status || "");
+    tableView = (
+      <DataTable
+        rows={items}
+        rowKey={(item) => String(item.phone)}
+        columns={[
+          ...nameColumns("Host", duplicateBadge),
+          {
+            key: "status", label: "Status",
+            render: (item) => <StatusPill status={hostStatus(item) === "new" ? "new" : hostStatus(item)} label={personStatusLabel(item)} />,
+            sortValue: personStatusLabel,
+            exportValue: personStatusLabel,
+          },
+          {
+            key: "presence", label: "Presence",
+            render: presenceCell,
+            sortValue: (item) => isoOf(item.last_seen_at),
+            sortFirst: "desc",
+            exportValue: presenceText,
+          },
+          { key: "calls", label: "Calls", hideBelow: "lg", render: callTypes, exportValue: callTypes },
+          {
+            key: "payout", label: "Payout details", hideBelow: "lg",
+            render: (item) => {
+              const state = payoutState(item);
+              return state === "none" ? <span className="muted">Not added</span> : <StatusPill status={state === "check" ? "pending" : state} label={payoutLabel[state]} />;
+            },
+            sortValue: (item) => payoutLabel[payoutState(item)],
+            exportValue: (item) => payoutLabel[payoutState(item)],
+          },
+          {
+            key: "city", label: "City", hideBelow: "lg",
+            render: (item) => String(profile(item).city || "—"),
+            sortValue: (item) => String(profile(item).city || "").toLowerCase(),
+            exportValue: (item) => String(profile(item).city || ""),
+          },
+          {
+            key: "joined", label: "Joined", nowrap: true, hideBelow: "md", sortFirst: "desc",
+            render: (item) => when(profile(item).created_at || item.submitted_at),
+            sortValue: (item) => isoOf(profile(item).created_at || item.submitted_at),
+            exportValue: (item) => when(profile(item).created_at || item.submitted_at),
+          },
+        ]}
+        filters={[
+          statusTableFilter(hostStatus, (status) => (status === "new" ? "Not a Host yet" : words(status))),
+          presenceTableFilter,
+          {
+            key: "payout", label: "Any payout details",
+            options: Object.entries(payoutLabel).map(([value, label]) => ({ value, label })),
+            match: (item, value) => payoutState(item) === value,
+          },
+        ]}
+        dateFilter={{ label: "Joined any time", value: (item) => profile(item).created_at || item.submitted_at }}
+        searchText={(item) => [personName(item), personPhone(item), profile(item).username, profile(item).city, item.status].join(" ")}
+        searchPlaceholder="Search name, phone, username or city"
+        initialSearch={query}
+        defaultSort={{ key: "joined", dir: "desc" }}
+        onOpen={setSelected}
+        actions={rowActions}
+        selection={{ selected: bulk, onChange: setBulk }}
+        noun={["person", "people"]}
+        exportName="hosts"
+        summary={(rows) => {
+          const toCheck = rows.filter((item) => payoutState(item) === "check").length;
+          const waiting = rows.filter((item) => hostStatus(item) === "pending").length;
+          return [
+            { label: "Approved Hosts", value: count(rows.filter((item) => hostStatus(item) === "approved").length), note: `${count(rows.length)} people shown` },
+            { label: "Online now", value: count(rows.filter((item) => item.is_online === true).length), tone: "success" },
+            { label: "In a call", value: count(rows.filter((item) => item.is_in_call === true).length) },
+            { label: "Waiting for review", value: count(waiting), tone: waiting ? "warning" : undefined },
+            { label: "Not a Host yet", value: count(rows.filter((item) => hostStatus(item) === "new").length), note: "Signed up as women" },
+            { label: "Payout details to check", value: count(toCheck), tone: toCheck ? "warning" : undefined },
+          ];
+        }}
+      />
+    );
+  } else if (section === "Users") {
+    const accountStatus = (item: Record<string, unknown>) => String(item.account_status || "active");
+    const memberType = (item: Record<string, unknown>) => (item.is_host === true ? "Host" : "Member");
+    tableView = (
+      <DataTable
+        rows={items}
+        rowKey={(item) => String(item.phone)}
+        columns={[
+          ...nameColumns("Member", (item) => (
+            <>
+              {item.is_host === true && <span className="pill pill--info pill--soft">Host</span>}
+              {duplicateBadge(item)}
+            </>
+          )),
+          {
+            key: "status", label: "Status",
+            render: (item) => <StatusPill status={accountStatus(item)} label={personStatusLabel(item)} />,
+            sortValue: personStatusLabel,
+            exportValue: personStatusLabel,
+          },
+          {
+            key: "presence", label: "Presence",
+            render: presenceCell,
+            sortValue: (item) => isoOf(item.last_seen_at),
+            sortFirst: "desc",
+            exportValue: presenceText,
+          },
+          {
+            key: "type", label: "Type", hideBelow: "md",
+            render: (item) => `${memberType(item)}${item.gender ? ` · ${String(item.gender)}` : ""}`,
+            sortValue: memberType,
+            exportValue: (item) => `${memberType(item)}${item.gender ? ` · ${String(item.gender)}` : ""}`,
+          },
+          {
+            key: "city", label: "City", hideBelow: "lg",
+            render: (item) => String(item.city || "—"),
+            sortValue: (item) => String(item.city || "").toLowerCase(),
+            exportValue: (item) => String(item.city || ""),
+          },
+          {
+            key: "joined", label: "Joined", nowrap: true, hideBelow: "md", sortFirst: "desc",
+            render: (item) => when(item.created_at),
+            sortValue: (item) => isoOf(item.created_at),
+            exportValue: (item) => when(item.created_at),
+          },
+        ]}
+        filters={[
+          statusTableFilter(accountStatus, (status) => (status === "archived" ? "Deleted" : words(status))),
+          {
+            key: "type", label: "All members",
+            options: [
+              { value: "hosts", label: "Hosts" },
+              { value: "members", label: "Members (not Hosts)" },
+              { value: "male", label: "Male" },
+              { value: "female", label: "Female" },
+            ],
+            match: (item, value) =>
+              value === "hosts" ? item.is_host === true
+                : value === "members" ? item.is_host !== true
+                  : value === "male" ? item.gender === "Male"
+                    : item.gender === "Female",
+          },
+          presenceTableFilter,
+          {
+            key: "duplicates", label: "Duplicates: any",
+            options: [{ value: "yes", label: "Possible duplicates only" }],
+            match: (item) => duplicatesOf(item).length > 0,
+          },
+        ]}
+        dateFilter={{ label: "Joined any time", value: (item) => item.created_at }}
+        searchText={(item) => [personName(item), personPhone(item), item.username, item.city].join(" ")}
+        searchPlaceholder="Search name, phone, username or city"
+        initialSearch={query}
+        defaultSort={{ key: "joined", dir: "desc" }}
+        onOpen={setSelected}
+        actions={rowActions}
+        selection={{ selected: bulk, onChange: setBulk }}
+        noun={["member", "members"]}
+        exportName="users"
+        summary={(rows) => {
+          const duplicates = rows.filter((item) => duplicatesOf(item).length > 0).length;
+          return [
+            { label: "Members", value: count(rows.length), note: `of ${count(items.length)} loaded` },
+            { label: "Online now", value: count(rows.filter((item) => item.is_online === true).length), tone: "success" },
+            { label: "In a call", value: count(rows.filter((item) => item.is_in_call === true).length) },
+            { label: "Hosts", value: count(rows.filter((item) => item.is_host === true).length) },
+            { label: "Inactive or deleted", value: count(rows.filter((item) => accountStatus(item) !== "active").length) },
+            { label: "Possible duplicates", value: count(duplicates), tone: duplicates ? "warning" : undefined },
+          ];
+        }}
+      />
+    );
+  } else if (section === "Support") {
+    const ticketStatus = (item: Record<string, unknown>) => String(item.status || "");
+    tableView = (
+      <DataTable
+        rows={items}
+        rowKey={(item) => String(item.id)}
+        columns={[
+          {
+            key: "subject", label: "Request", primary: true,
+            render: (item) => (
+              <span className="data-table__stack">
+                <strong>{String(item.subject || "No subject")}</strong>
+                <small>{words(String(item.category || "other"))}</small>
+              </span>
+            ),
+            sortValue: (item) => String(item.subject || "").toLowerCase(),
+            exportValue: (item) => String(item.subject || ""),
+          },
+          {
+            key: "member", label: "From",
+            render: (item) => (
+              <span className="data-table__stack">
+                <span>{personName(item)}</span>
+                <small>{personPhone(item)}</small>
+              </span>
+            ),
+            sortValue: nameSort,
+            exportValue: personName,
+          },
+          { key: "phone", label: "Phone", exportOnly: true, render: () => null, exportValue: personPhone },
+          {
+            key: "category", label: "Category", exportOnly: true,
+            render: (item) => words(String(item.category || "other")),
+            exportValue: (item) => words(String(item.category || "other")),
+          },
+          {
+            key: "status", label: "Status",
+            render: (item) => (
+              <span className="data-table__stack">
+                <StatusPill status={ticketStatus(item)} />
+                {staleTicket(item) && <small className="text-warning">No update for over a day</small>}
+              </span>
+            ),
+            sortValue: ticketStatus,
+            exportValue: (item) => words(ticketStatus(item)),
+          },
+          {
+            key: "opened", label: "Opened", nowrap: true, hideBelow: "md", sortFirst: "desc",
+            render: (item) => when(item.created_at),
+            sortValue: (item) => isoOf(item.created_at),
+            exportValue: (item) => when(item.created_at),
+          },
+          {
+            key: "updated", label: "Last update", nowrap: true, sortFirst: "desc",
+            render: (item) => (
+              <span className="data-table__stack">
+                <span>{relativeTime(item.updated_at || item.created_at) || "—"}</span>
+                <small>{when(item.updated_at || item.created_at)}</small>
+              </span>
+            ),
+            sortValue: (item) => isoOf(item.updated_at || item.created_at),
+            exportValue: (item) => when(item.updated_at || item.created_at),
+          },
+          {
+            key: "resolved", label: "Resolved", nowrap: true, hideBelow: "lg", sortFirst: "desc",
+            render: (item) => when(item.resolved_at) || <span className="muted">—</span>,
+            sortValue: (item) => isoOf(item.resolved_at),
+            exportValue: (item) => when(item.resolved_at),
+          },
+        ]}
+        filters={[
+          statusTableFilter(ticketStatus, words),
+          {
+            key: "category", label: "All categories",
+            options: optionsFrom(items, (item) => String(item.category || "other"), words),
+            match: (item, value) => String(item.category || "other") === value,
+          },
+        ]}
+        dateFilter={{ label: "Opened any time", value: (item) => item.created_at }}
+        searchText={(item) => [item.subject, item.category, personName(item), personPhone(item)].join(" ")}
+        searchPlaceholder="Search subject, name or phone"
+        initialSearch={query}
+        defaultSort={{ key: "updated", dir: "desc" }}
+        onOpen={setSelected}
+        actions={rowActions}
+        noun={["request", "requests"]}
+        exportName="support"
+        rowClassName={(item) => (staleTicket(item) ? "is-attention" : undefined)}
+        summary={(rows) => {
+          const stale = rows.filter(staleTicket).length;
+          return [
+            { label: "Requests", value: count(rows.length), note: `of ${count(items.length)} loaded` },
+            { label: "Open", value: count(rows.filter((item) => ticketStatus(item) === "open").length), tone: rows.some((item) => ticketStatus(item) === "open") ? "warning" : undefined },
+            { label: "In review", value: count(rows.filter((item) => ticketStatus(item) === "in_review").length) },
+            { label: "Resolved", value: count(rows.filter((item) => ticketStatus(item) === "resolved").length), tone: "success" },
+            { label: "No update for over a day", value: count(stale), tone: stale ? "danger" : undefined },
+          ];
+        }}
+      />
+    );
+  } else if (section === "Account deletions") {
+    const requestStatus = (item: Record<string, unknown>) => String(item.status || "pending");
+    const open = (item: Record<string, unknown>) => ["pending", "processing"].includes(requestStatus(item));
+    const dueSoon = (item: Record<string, unknown>) => {
+      const days = daysUntil(item.scheduled_for);
+      return open(item) && days !== null && days <= 3;
+    };
+    const deletionLabel = (status: string) => (status === "processing" ? "In review" : words(status));
+    tableView = (
+      <DataTable
+        rows={items}
+        rowKey={(item) => String(item.phone) + String(item.requested_at)}
+        columns={[
+          {
+            key: "name", label: "Member", primary: true,
+            render: (item) =>
+              personCell(
+                item,
+                item.original_phone && item.original_phone !== item.phone ? <small>Was {String(item.original_phone)}</small> : null,
+              ),
+            sortValue: nameSort,
+            exportValue: personName,
+          },
+          { key: "phone", label: "Phone", exportOnly: true, render: () => null, exportValue: personPhone },
+          {
+            key: "reason", label: "Reason",
+            render: (item) => (
+              <span className="data-table__stack data-table__clip" title={String(item.details || "")}>
+                <span>{words(String(item.reason || "Not given"))}</span>
+                {item.details ? <small>{String(item.details)}</small> : null}
+              </span>
+            ),
+            sortValue: (item) => String(item.reason || ""),
+            exportValue: (item) => [item.reason, item.details].filter(Boolean).join(" — "),
+          },
+          {
+            key: "status", label: "Status",
+            render: (item) => <StatusPill status={requestStatus(item)} label={deletionLabel(requestStatus(item))} />,
+            sortValue: requestStatus,
+            exportValue: (item) => deletionLabel(requestStatus(item)),
+          },
+          {
+            key: "requested", label: "Requested", nowrap: true, hideBelow: "md", sortFirst: "desc",
+            render: (item) => when(item.requested_at),
+            sortValue: (item) => isoOf(item.requested_at),
+            exportValue: (item) => when(item.requested_at),
+          },
+          {
+            key: "scheduled", label: "Deletes on", nowrap: true,
+            render: (item) => {
+              const days = daysUntil(item.scheduled_for);
+              return (
+                <span className="data-table__stack">
+                  <span>{when(item.scheduled_for) || "—"}</span>
+                  {open(item) && days !== null && (
+                    <small className={days <= 3 ? "text-warning" : undefined}>
+                      {days <= 0 ? "Due now" : days === 1 ? "Tomorrow" : `In ${days} days`}
+                    </small>
+                  )}
+                </span>
+              );
+            },
+            sortValue: (item) => isoOf(item.scheduled_for),
+            exportValue: (item) => when(item.scheduled_for),
+          },
+          {
+            key: "reviewed", label: "Reviewed", hideBelow: "lg", sortFirst: "desc",
+            render: (item) =>
+              item.reviewed_at ? (
+                <span className="data-table__stack data-table__clip" title={String(item.review_note || "")}>
+                  <span>{when(item.reviewed_at)}</span>
+                  {item.review_note ? <small>{String(item.review_note)}</small> : null}
+                </span>
+              ) : (
+                <span className="muted">—</span>
+              ),
+            sortValue: (item) => isoOf(item.reviewed_at),
+            exportValue: (item) => [when(item.reviewed_at), item.review_note].filter(Boolean).join(" — "),
+          },
+        ]}
+        filters={[
+          statusTableFilter(requestStatus, deletionLabel),
+          {
+            key: "reason", label: "All reasons",
+            options: optionsFrom(items, (item) => String(item.reason || ""), words),
+            match: (item, value) => String(item.reason || "") === value,
+          },
+        ]}
+        dateFilter={{ label: "Requested any time", value: (item) => item.requested_at }}
+        searchText={(item) => [personName(item), personPhone(item), item.original_phone, item.reason, item.details].join(" ")}
+        searchPlaceholder="Search name, phone or reason"
+        initialSearch={query}
+        defaultSort={{ key: "requested", dir: "desc" }}
+        onOpen={setSelected}
+        actions={rowActions}
+        noun={["request", "requests"]}
+        exportName="account-deletions"
+        rowClassName={(item) => (dueSoon(item) ? "is-attention" : undefined)}
+        summary={(rows) => {
+          const soon = rows.filter(dueSoon).length;
+          return [
+            { label: "Requests", value: count(rows.length), note: `of ${count(items.length)} loaded` },
+            { label: "Pending", value: count(rows.filter((item) => requestStatus(item) === "pending").length) },
+            { label: "In review", value: count(rows.filter((item) => requestStatus(item) === "processing").length) },
+            { label: "Due in 3 days", value: count(soon), tone: soon ? "danger" : undefined },
+            { label: "Completed", value: count(rows.filter((item) => requestStatus(item) === "completed").length), tone: "success" },
+            { label: "Cancelled", value: count(rows.filter((item) => requestStatus(item) === "cancelled").length) },
+          ];
+        }}
+      />
+    );
+  }
   const exportRows = (only?: Record<string, unknown>[]) => {
     const values = (only ?? filteredRows).map((item) => ({
       name: title(item),
@@ -4548,7 +5055,7 @@ function LiveWorkspace({
               <Icon name="refresh" size={15} />
               <span className="hide-sm">Refresh</span>
             </button>
-            {section !== "Payments" && (
+            {!tableSection && (
             <button
               className="btn btn--ghost btn--sm"
               onClick={() => exportRows()}
@@ -4569,7 +5076,7 @@ function LiveWorkspace({
             )}
           </div>
         </div>
-        {section !== "Payments" && (
+        {!tableSection && (
         <div className="workspace-tools">
           <label className="tool-search">
             <Icon name="search" size={16} />
@@ -4798,8 +5305,8 @@ function LiveWorkspace({
               </div>
             );
           })()}
-          {section === "Payments" ? (
-            <PaymentsTable items={items} statusOf={paymentStatus} onOpen={setSelected} />
+          {tableView ? (
+            tableView
           ) : (
           <div className="live-list">
             {rows.map((item) => {
@@ -4936,7 +5443,7 @@ function LiveWorkspace({
           )}
           </>
         )}
-        {!loading && section !== "Payments" &&
+        {!loading && !tableSection &&
           (pages > 1 || (section === "Call history" && callHistoryHasMore)) && (
           <div className="list-pagination">
             <button
