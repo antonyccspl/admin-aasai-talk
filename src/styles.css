@@ -1134,9 +1134,9 @@ p.admin-empty { display: block; }
 .data-table__person .pill { margin-top: 3px; font-size: 11px; }
 .data-table__stack { display: grid; gap: 2px; justify-items: start; }
 .data-table__stack strong { font-weight: 600; color: var(--text); }
-.data-table__clip { max-width: 240px; }
+.data-table__clip { width: 220px; max-width: 220px; }
 .data-table__clip small, .data-table__clip span {
-  max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: block;
+  max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: block;
 }
 .data-table__actions { width: 1%; }
 .data-table__actions .record-control-stack { display: grid; gap: 6px; justify-items: end; }
@@ -1160,7 +1160,7 @@ p.admin-empty { display: block; }
 .data-table-pager nav button.is-current { background: var(--brand); border-color: var(--brand); color: #fff; font-weight: 600; }
 
 /* Narrower screens that still show a table: drop the less important columns. */
-@container (min-width: 721px) and (max-width: 1249px) {
+@container (min-width: 721px) and (max-width: 1399px) {
   .data-table .hide-below-lg { display: none; }
 }
 @container (min-width: 721px) and (max-width: 1079px) {
@@ -1209,10 +1209,20 @@ p.admin-empty { display: block; }
   .data-table__actions .record-actions { flex-wrap: wrap; justify-content: flex-start; }
   .data-table__actions .record-actions button { flex: 1 1 auto; }
   .data-table .nowrap { white-space: normal; }
-  .data-table .mono, .data-table__clip, .data-table__clip small, .data-table__clip span { max-width: 100%; }
+  .data-table .mono, .data-table__clip, .data-table__clip small, .data-table__clip span { width: auto; max-width: 100%; }
   .data-table__person { min-width: 0; }
   .data-table tbody tr.data-table__empty-row { display: block; }
   .data-table tbody tr.data-table__empty-row td::before { content: none; }
   .data-table-pager { padding: 12px; justify-content: center; text-align: center; }
   .data-table-pager > span { flex-basis: 100%; }
+}
+.data-table-footer { display: flex; justify-content: center; padding: 0 18px 16px; }
+.text-success { color: var(--success); }
+.data-table tbody tr.is-danger { box-shadow: inset 3px 0 0 var(--danger); }
+.data-table__stack--end { justify-items: end; }
+.data-table__call { display: flex; align-items: center; gap: 10px; min-width: 240px; }
+.data-table__arrow { color: var(--muted); font-size: 16px; }
+@container (max-width: 720px) {
+  .data-table tbody tr.is-danger { box-shadow: inset 3px 0 0 var(--danger); }
+  .data-table__stack--end { justify-items: start; }
 }

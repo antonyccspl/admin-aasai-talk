@@ -85,6 +85,7 @@ export function DataTable({
   noun,
   exportName,
   rowClassName,
+  footer,
 }: {
   rows: Row[];
   rowKey: (item: Row) => string;
@@ -102,6 +103,8 @@ export function DataTable({
   noun: [string, string];
   exportName: string;
   rowClassName?: (item: Row) => string | undefined;
+  /** Shown under the page buttons, e.g. a button that loads older records. */
+  footer?: ReactNode;
 }) {
   const columns = allColumns.filter((column) => !column.exportOnly);
   const [search, setSearch] = useState(initialSearch);
@@ -415,6 +418,7 @@ export function DataTable({
           <button type="button" onClick={() => setPage(pages)} disabled={current === pages} aria-label="Last page">»</button>
         </nav>
       </div>
+      {footer && <div className="data-table-footer">{footer}</div>}
     </div>
   );
 }

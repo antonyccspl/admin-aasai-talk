@@ -9,7 +9,7 @@ import {
 } from "react";
 import type { Session } from "@supabase/supabase-js";
 import { supabase, supabaseConfigured } from "./lib/supabase";
-import { adminRequest, formatDateTime, formatTalkDuration } from "./lib/api";
+import { adminRequest, clockDuration, formatDateTime, formatTalkDuration } from "./lib/api";
 import { AppHealthPanel, AppUpdatesPanel, AuditLogPage, LiveCallsPanel, MemberActivity, TrendsPanel } from "./insights";
 import { PaymentsTable } from "./payments-table";
 import { DataTable, optionsFrom, type Column, type Filter } from "./data-table";
@@ -4277,7 +4277,7 @@ function LiveWorkspace({
     return null;
   };
   // ---------- Table pages (Payments, Support, Account deletions, Users, Hosts) ----------
-  const tableSection = (["Payments", "Support", "Account deletions", "Users", "Hosts"] as Section[]).includes(section);
+  const tableSection = (["Payments", "Support", "Account deletions", "Users", "Hosts", "Payouts", "Reports", "Call history"] as Section[]).includes(section);
   const words = (value: string) => {
     const text = value.replaceAll("_", " ");
     return text ? text[0].toUpperCase() + text.slice(1) : "—";
@@ -4779,6 +4779,396 @@ function LiveWorkspace({
             { label: "Cancelled", value: count(rows.filter((item) => requestStatus(item) === "cancelled").length) },
           ];
         }}
+      />
+    );
+  }
+  if (!tableView && section === "Payouts") {
+    const payoutStatus = (item: Record<string, unknown>) => String(item.status || "");
+    const payoutOpen = (item: Record<string, unknown>) => ["pending", "in_review", "processing"].includes(payoutStatus(item));
+    const destination = (item: Record<string, unknown>) => {
+      const snapshot = item.account_snapshot && typeof item.account_snapshot === "object" ? (item.account_snapshot as Record<string, unknown>) : null;
+      const account = snapshot || (item.bank_account && typeof item.bank_account === "object" ? (item.bank_account as Record<string, unknown>) : {});
+      const method = String(account.payout_method || (account.upi_id ? "upi" : "bank"));
+      if (method === "upi") return { method: "UPI", text: String(account.upi_id || "UPI ID not recorded") };
+      const number = String(account.account_number || "").replace(/\s/g, "");
+      return {
+        method: "Bank",
+        text: `${number ? `A/c ••${number.slice(-4)}` : "Account not recorded"}${account.ifsc_code ? ` · ${String(account.ifsc_code)}` : ""}`,
+      };
+    };
+    // Open requests first, earliest review deadline first; then closed ones, newest first.
+    const priority = (item: Record<string, unknown>) =>
+      payoutOpen(item)
+        ? `0-${isoOf(item.review_due_at || item.created_at)}`
+        : `1-${String(9999999999999 - (Date.parse(String(item.created_at || "")) || 0)).padStart(13, "0")}`;
+    const dueText = (item: Record<string, unknown>) => {
+      if (!payoutOpen(item) || !item.review_due_at) return "";
+      const hours = Math.round((Date.parse(String(item.review_due_at)) - Date.now()) / 3600000);
+      if (hours <= 0) return "Overdue";
+      return hours < 24 ? `Due in ${hours} h` : `Due in ${Math.round(hours / 24)} days`;
+    };
+    const paise = (rows: Record<string, unknown>[]) => rupees(rows.reduce((sum, item) => sum + Number(item.amount_paise || 0), 0));
+    tableView = (
+      <DataTable
+        rows={items}
+        rowKey={(item) => String(item.id)}
+        columns={[
+          {
+            key: "host", label: "Host", primary: true,
+            render: (item) => personCell({ ...item, phone: item.host_phone }),
+            sortValue: nameSort,
+            exportValue: personName,
+          },
+          { key: "phone", label: "Phone", exportOnly: true, render: () => null, exportValue: (item) => String(item.host_phone || "") },
+          {
+            key: "amount", label: "Amount", align: "right", nowrap: true, sortFirst: "desc",
+            render: (item) => <strong>{rupees(item.amount_paise)}</strong>,
+            sortValue: (item) => Number(item.amount_paise || 0),
+            exportValue: (item) => Number(item.amount_paise || 0) / 100,
+          },
+          {
+            key: "status", label: "Status",
+            render: (item) => (
+              <span className="data-table__stack">
+                <StatusPill status={overduePayout(item) ? "overdue" : payoutStatus(item)} label={overduePayout(item) ? `Overdue · ${statusLabel(payoutStatus(item))}` : statusLabel(payoutStatus(item))} />
+                {item.payout_reference ? <small>Ref {String(item.payout_reference)}</small> : null}
+                {item.review_note && !payoutOpen(item) ? <small className="data-table__clip" title={String(item.review_note)}>{String(item.review_note)}</small> : null}
+              </span>
+            ),
+            sortValue: (item) => statusLabel(payoutStatus(item)),
+            exportValue: (item) => statusLabel(payoutStatus(item)),
+          },
+          {
+            key: "review", label: "Review by", nowrap: true,
+            render: (item) => (
+              <span className="data-table__stack">
+                <span>{payoutOpen(item) ? when(item.review_due_at) || "—" : <span className="muted">Closed</span>}</span>
+                {dueText(item) && <small className={overduePayout(item) ? "text-danger" : "text-warning"}>{dueText(item)}</small>}
+              </span>
+            ),
+            sortValue: priority,
+            exportValue: (item) => when(item.review_due_at),
+          },
+          {
+            key: "requested", label: "Requested", nowrap: true, hideBelow: "lg", sortFirst: "desc",
+            render: (item) => when(item.created_at),
+            sortValue: (item) => isoOf(item.created_at),
+            exportValue: (item) => when(item.created_at),
+          },
+          {
+            key: "destination", label: "Pay to", hideBelow: "lg", nowrap: true,
+            render: (item) => (
+              <span className="data-table__stack">
+                <span>{destination(item).method}</span>
+                <small>{destination(item).text}</small>
+              </span>
+            ),
+            sortValue: (item) => destination(item).method,
+            exportValue: (item) => `${destination(item).method} ${destination(item).text}`,
+          },
+          {
+            key: "balance", label: "Host balance", align: "right", hideBelow: "lg", nowrap: true, sortFirst: "desc",
+            render: (item) => (
+              <span className="data-table__stack data-table__stack--end">
+                <span>{rupees(item.available_earnings_paise)} available</span>
+                <small>{rupees(item.total_withdrawn_paise)} paid so far</small>
+              </span>
+            ),
+            sortValue: (item) => Number(item.available_earnings_paise || 0),
+            exportValue: (item) => Number(item.available_earnings_paise || 0) / 100,
+          },
+          {
+            key: "reference", label: "Payment reference", exportOnly: true,
+            render: () => null,
+            exportValue: (item) => String(item.payout_reference || ""),
+          },
+        ]}
+        filters={[
+          statusTableFilter(payoutStatus, statusLabel),
+          {
+            key: "method", label: "UPI and bank",
+            options: [{ value: "UPI", label: "UPI" }, { value: "Bank", label: "Bank account" }],
+            match: (item, value) => destination(item).method === value,
+          },
+          {
+            key: "due", label: "Any deadline",
+            options: [{ value: "overdue", label: "Overdue only" }, { value: "open", label: "Open requests" }],
+            match: (item, value) => (value === "overdue" ? overduePayout(item) : payoutOpen(item)),
+          },
+        ]}
+        dateFilter={{ label: "Requested any time", value: (item) => item.created_at }}
+        searchText={(item) => [personName(item), item.host_phone, item.payout_reference, destination(item).text, Number(item.amount_paise || 0) / 100].join(" ")}
+        searchPlaceholder="Search name, phone, UPI ID or payment reference"
+        initialSearch={query}
+        defaultSort={{ key: "review", dir: "asc" }}
+        onOpen={setSelected}
+        actions={rowActions}
+        noun={["payout request", "payout requests"]}
+        exportName="payouts"
+        rowClassName={(item) => (overduePayout(item) ? "is-danger" : undefined)}
+        summary={(rows) => {
+          const open = rows.filter(payoutOpen);
+          const overdue = rows.filter(overduePayout);
+          const paid = rows.filter((item) => payoutStatus(item) === "completed");
+          return [
+            { label: "Requests", value: count(rows.length), note: `of ${count(items.length)} loaded` },
+            { label: "Open", value: count(open.length), note: `${paise(open)} to pay`, tone: open.length ? "warning" : undefined },
+            { label: "Overdue", value: count(overdue.length), note: overdue.length ? paise(overdue) : "None", tone: overdue.length ? "danger" : undefined },
+            { label: "Paid", value: count(paid.length), note: paise(paid), tone: "success" },
+            { label: "Rejected or failed", value: count(rows.filter((item) => ["rejected", "failed"].includes(payoutStatus(item))).length), note: "Earnings returned" },
+          ];
+        }}
+      />
+    );
+  }
+  if (!tableView && section === "Reports") {
+    const reportStatus = (item: Record<string, unknown>) => String(item.status || "Open");
+    const reportOpen = (item: Record<string, unknown>) => ["Open", "Under review"].includes(reportStatus(item));
+    const reportStale = (item: Record<string, unknown>) =>
+      reportOpen(item) && Date.now() - Date.parse(String(item.created_at || "")) > 86400000;
+    const notesOf = (item: Record<string, unknown>) => (Array.isArray(item.moderation_notes) ? item.moderation_notes.length : 0);
+    tableView = (
+      <DataTable
+        rows={items}
+        rowKey={(item) => String(item.id)}
+        columns={[
+          {
+            key: "reported", label: "Reported member", primary: true,
+            render: (item) => (
+              <span className="data-table__person">
+                <Avatar name={String(item.reported_user_name || "Member")} size={34} />
+                <span>
+                  <strong>{String(item.reported_user_name || "Unknown member")}</strong>
+                  <small>{String(item.reported_user_id || "")}</small>
+                </span>
+              </span>
+            ),
+            sortValue: (item) => String(item.reported_user_name || "").toLowerCase(),
+            exportValue: (item) => String(item.reported_user_name || ""),
+          },
+          { key: "reported_id", label: "Reported member ID", exportOnly: true, render: () => null, exportValue: (item) => String(item.reported_user_id || "") },
+          {
+            key: "reporter", label: "Reported by", hideBelow: "md",
+            render: (item) => (
+              <span className="data-table__stack">
+                <span>{String(item.reporter_name || "Unknown")}</span>
+                <small>{String(item.reporter_phone || "")}</small>
+              </span>
+            ),
+            sortValue: (item) => String(item.reporter_name || "").toLowerCase(),
+            exportValue: (item) => `${String(item.reporter_name || "")} ${String(item.reporter_phone || "")}`.trim(),
+          },
+          {
+            key: "reason", label: "Reason",
+            render: (item) => (
+              <span className="data-table__stack data-table__clip" title={String(item.details || "")}>
+                <span>{String(item.reason || "Not given")}</span>
+                {item.details ? <small>{String(item.details)}</small> : null}
+              </span>
+            ),
+            sortValue: (item) => String(item.reason || ""),
+            exportValue: (item) => [item.reason, item.details].filter(Boolean).join(" — "),
+          },
+          {
+            key: "status", label: "Status",
+            render: (item) => (
+              <span className="data-table__stack">
+                <StatusPill status={reportStatus(item)} />
+                {reportStale(item) && <small className="text-warning">Open for over a day</small>}
+              </span>
+            ),
+            sortValue: reportStatus,
+            exportValue: reportStatus,
+          },
+          {
+            key: "created", label: "Reported", nowrap: true, sortFirst: "desc",
+            render: (item) => (
+              <span className="data-table__stack">
+                <span>{relativeTime(item.created_at) || "—"}</span>
+                <small>{when(item.created_at)}</small>
+              </span>
+            ),
+            sortValue: (item) => isoOf(item.created_at),
+            exportValue: (item) => when(item.created_at),
+          },
+          {
+            key: "notes", label: "Decision and notes", hideBelow: "lg",
+            render: (item) => (
+              <span className="data-table__stack data-table__clip" title={String(item.resolution_note || "")}>
+                <span>{item.resolution_note ? String(item.resolution_note) : <span className="muted">No decision yet</span>}</span>
+                {notesOf(item) > 0 && <small>{notesOf(item)} internal {notesOf(item) === 1 ? "note" : "notes"}</small>}
+              </span>
+            ),
+            exportValue: (item) => String(item.resolution_note || ""),
+          },
+        ]}
+        filters={[
+          statusTableFilter(reportStatus, (status) => status),
+          {
+            key: "reason", label: "All reasons",
+            options: optionsFrom(items, (item) => String(item.reason || ""), (value) => value),
+            match: (item, value) => String(item.reason || "") === value,
+          },
+        ]}
+        dateFilter={{ label: "Reported any time", value: (item) => item.created_at }}
+        searchText={(item) => [item.reported_user_name, item.reported_user_id, item.reporter_name, item.reporter_phone, item.reason, item.details].join(" ")}
+        searchPlaceholder="Search names, phone, reason or details"
+        initialSearch={query}
+        defaultSort={{ key: "created", dir: "desc" }}
+        onOpen={setSelected}
+        actions={rowActions}
+        noun={["report", "reports"]}
+        exportName="reports"
+        rowClassName={(item) => (reportStale(item) ? "is-attention" : undefined)}
+        summary={(rows) => {
+          const stale = rows.filter(reportStale).length;
+          return [
+            { label: "Reports", value: count(rows.length), note: `of ${count(items.length)} loaded` },
+            { label: "Open", value: count(rows.filter((item) => reportStatus(item) === "Open").length), tone: rows.some((item) => reportStatus(item) === "Open") ? "warning" : undefined },
+            { label: "Under review", value: count(rows.filter((item) => reportStatus(item) === "Under review").length) },
+            { label: "Resolved", value: count(rows.filter((item) => reportStatus(item) === "Resolved").length), tone: "success" },
+            { label: "Rejected", value: count(rows.filter((item) => reportStatus(item) === "Rejected").length) },
+            { label: "Open for over a day", value: count(stale), tone: stale ? "danger" : undefined },
+          ];
+        }}
+      />
+    );
+  }
+  if (!tableView && section === "Call history") {
+    const callStatus = (item: Record<string, unknown>) => String(item.status || "unknown");
+    const callStart = (item: Record<string, unknown>) => item.started_at || item.created_at;
+    const callType = (item: Record<string, unknown>) => (String(item.call_type || "audio") === "video" ? "Video" : "Audio");
+    const refunded = (item: Record<string, unknown>) => Number(item.refunded_coins) || 0;
+    const sum = (rows: Record<string, unknown>[], key: string) => rows.reduce((total, item) => total + (Number(item[key]) || 0), 0);
+    const party = (name: unknown, number: unknown, fallback: string) => (
+      <span className="data-table__stack">
+        <strong>{String(name || number || fallback)}</strong>
+        <small>{String(number || "")}</small>
+      </span>
+    );
+    tableView = (
+      <DataTable
+        rows={items}
+        rowKey={(item) => String(item.id)}
+        columns={[
+          {
+            key: "call", label: "Caller → Host", primary: true,
+            render: (item) => (
+              <span className="data-table__call">
+                {party(item.caller_name, item.caller_phone, "Unknown caller")}
+                <span className="data-table__arrow" aria-label="called">→</span>
+                {party(item.host_name, item.host_phone, "Unknown Host")}
+              </span>
+            ),
+            sortValue: (item) => String(item.caller_name || item.caller_phone || "").toLowerCase(),
+            exportValue: (item) => String(item.caller_name || ""),
+          },
+          { key: "caller_phone", label: "Caller phone", exportOnly: true, render: () => null, exportValue: (item) => String(item.caller_phone || "") },
+          { key: "host", label: "Host", exportOnly: true, render: () => null, exportValue: (item) => String(item.host_name || "") },
+          { key: "host_phone", label: "Host phone", exportOnly: true, render: () => null, exportValue: (item) => String(item.host_phone || "") },
+          {
+            key: "type", label: "Type",
+            render: (item) => <span className={`pill pill--${callType(item) === "Video" ? "info" : "pending"} pill--soft`}>{callType(item)}</span>,
+            sortValue: callType,
+            exportValue: callType,
+          },
+          {
+            key: "status", label: "Status",
+            render: (item) => (
+              <span className="data-table__stack">
+                <StatusPill status={callStatus(item)} label={statusLabel(callStatus(item))} />
+              </span>
+            ),
+            sortValue: (item) => statusLabel(callStatus(item)),
+            exportValue: (item) => statusLabel(callStatus(item)),
+          },
+          {
+            key: "started", label: "Started", nowrap: true, sortFirst: "desc",
+            render: (item) => when(callStart(item)),
+            sortValue: (item) => isoOf(callStart(item)),
+            exportValue: (item) => when(callStart(item)),
+          },
+          {
+            key: "duration", label: "Duration", align: "right", nowrap: true, sortFirst: "desc",
+            render: (item) =>
+              callStatus(item) === "connected" ? (
+                <span className="pill pill--info pill--soft">Live</span>
+              ) : Number(item.duration_seconds || 0) > 0 ? (
+                clockDuration(item.duration_seconds)
+              ) : (
+                <span className="muted">—</span>
+              ),
+            sortValue: (item) => Number(item.duration_seconds || 0),
+            exportValue: (item) => Number(item.duration_seconds || 0),
+          },
+          {
+            key: "coins", label: "Coins spent", align: "right", sortFirst: "desc",
+            render: (item) => count(item.coins_spent),
+            sortValue: (item) => Number(item.coins_spent || 0),
+            exportValue: (item) => Number(item.coins_spent || 0),
+          },
+          {
+            key: "earnings", label: "Host earnings", align: "right", nowrap: true, hideBelow: "md", sortFirst: "desc",
+            render: (item) => rupees(item.host_earnings_paise),
+            sortValue: (item) => Number(item.host_earnings_paise || 0),
+            exportValue: (item) => Number(item.host_earnings_paise || 0) / 100,
+          },
+          {
+            key: "ended", label: "Ended", nowrap: true, hideBelow: "lg", sortFirst: "desc",
+            render: (item) => when(item.ended_at) || <span className="muted">—</span>,
+            sortValue: (item) => isoOf(item.ended_at),
+            exportValue: (item) => when(item.ended_at),
+          },
+          { key: "refunded", label: "Refunded coins", exportOnly: true, render: () => null, exportValue: refunded },
+        ]}
+        filters={[
+          statusTableFilter(callStatus, statusLabel),
+          {
+            key: "type", label: "Audio and video",
+            options: [{ value: "Audio", label: "Audio calls" }, { value: "Video", label: "Video calls" }],
+            match: (item, value) => callType(item) === value,
+          },
+          {
+            key: "billing", label: "Any billing",
+            options: [
+              { value: "charged", label: "Coins spent" },
+              { value: "free", label: "No coins spent" },
+              { value: "refunded", label: "Refunded" },
+            ],
+            match: (item, value) =>
+              value === "refunded" ? refunded(item) > 0 : value === "charged" ? Number(item.coins_spent || 0) > 0 : Number(item.coins_spent || 0) === 0,
+          },
+        ]}
+        dateFilter={{ label: "Any date", value: callStart }}
+        searchText={(item) => [item.caller_name, item.caller_phone, item.host_name, item.host_phone, item.id].join(" ")}
+        searchPlaceholder="Search caller, Host or phone"
+        initialSearch={query}
+        defaultSort={{ key: "started", dir: "desc" }}
+        onOpen={setSelected}
+        actions={rowActions}
+        noun={["call", "calls"]}
+        exportName="call-history"
+        summary={(rows) => {
+          const talked = rows.filter((item) => Number(item.duration_seconds || 0) > 0);
+          const refundedRows = rows.filter((item) => refunded(item) > 0);
+          return [
+            { label: "Calls", value: count(rows.length), note: `of ${count(items.length)} loaded` },
+            { label: "Connected", value: count(talked.length), note: `${count(rows.filter((item) => callType(item) === "Video").length)} video · ${count(rows.filter((item) => callType(item) === "Audio").length)} audio` },
+            { label: "Talk time", value: formatTalkDuration(sum(rows, "duration_seconds")), note: talked.length ? `Average ${clockDuration(sum(talked, "duration_seconds") / talked.length)}` : "No connected calls" },
+            { label: "Coins spent", value: count(sum(rows, "coins_spent")) },
+            { label: "Host earnings", value: rupees(sum(rows, "host_earnings_paise")), tone: "success" },
+            { label: "Refunded", value: count(refundedRows.length), note: refundedRows.length ? `${count(refundedRows.reduce((total, item) => total + refunded(item), 0))} coins` : "None" },
+          ];
+        }}
+        footer={
+          callHistoryHasMore ? (
+            <button className="btn btn--ghost btn--sm" onClick={() => void load(false, true)} disabled={refreshing}>
+              {refreshing ? "Loading…" : "Load older calls"}
+            </button>
+          ) : (
+            <small className="muted">All calls are loaded.</small>
+          )
+        }
       />
     );
   }
