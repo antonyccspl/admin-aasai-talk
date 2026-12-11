@@ -2214,7 +2214,6 @@ function PerformanceReports({ session }: { session: Session }) {
   const [view, setView] = useState<
     "Executive" | "Hosts" | "Users" | "Payments" | "Safety"
   >("Executive");
-  const [tableSearch, setTableSearch] = useState("");
   const [data, setData] = useState<{
     hosts: Record<string, unknown>[];
     users: Record<string, unknown>[];
@@ -2291,15 +2290,10 @@ function PerformanceReports({ session }: { session: Session }) {
   };
   const summary = data?.summary || {};
   const tabs = ["Executive", "Hosts", "Users", "Payments", "Safety"] as const;
-  const matches = (item: Record<string, unknown>) =>
-    !tableSearch.trim() ||
-    JSON.stringify(item)
-      .toLowerCase()
-      .includes(tableSearch.trim().toLowerCase());
-  const hosts = data?.hosts.filter(matches) || [];
-  const users = data?.users.filter(matches) || [];
-  const payments = data?.payments.filter(matches) || [];
-  const reports = data?.reports.filter(matches) || [];
+  const hosts = data?.hosts || [];
+  const users = data?.users || [];
+  const payments = data?.payments || [];
+  const reports = data?.reports || [];
   const cards =
     view === "Hosts"
       ? [
@@ -2391,162 +2385,278 @@ function PerformanceReports({ session }: { session: Session }) {
       {content}
     </section>
   );
-  const exportCurrent = () => {
-    const source =
-      view === "Hosts"
-        ? hosts
-        : view === "Users"
-          ? users
-          : view === "Payments"
-            ? payments
-            : view === "Safety"
-              ? reports
-              : [];
-    const columns = source.length
-      ? Object.keys(source[0]).filter(
-          (key) => !["profile", "provider_payload"].includes(key),
-        )
-      : [];
-    const csv = [
-      columns.join(","),
-      ...source.map((row) =>
-        columns
-          .map((column) =>
-            JSON.stringify(
-              typeof row[column] === "object"
-                ? JSON.stringify(row[column])
-                : (row[column] ?? ""),
-            ),
-          )
-          .join(","),
-      ),
-    ].join("\n");
-    const url = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = `aasai-talk-${view.toLowerCase()}-report.csv`;
-    link.click();
-    URL.revokeObjectURL(url);
-  };
   let reportContent: ReactNode;
+  type Item = Record<string, unknown>;
+  const num = (value: unknown) => Number(value || 0);
+  const personColumn = (label: string): Column => ({
+    key: "person", label, primary: true,
+    render: (item) => (
+      <span className="data-table__person">
+        <Avatar name={name(item)} size={34} />
+        <span>
+          <strong>{name(item)}</strong>
+          <small>{String(item.phone || "No phone recorded")}</small>
+        </span>
+      </span>
+    ),
+    sortValue: (item) => name(item).toLowerCase(),
+    exportValue: (item) => name(item),
+  });
+  const phoneExport: Column = { key: "phone", label: "Phone", exportOnly: true, render: () => null, exportValue: (item) => String(item.phone || "") };
+  const callMix = (item: Item) => `${num(item.audio_calls)} audio · ${num(item.video_calls)} video`;
+  const callsColumn: Column = {
+    key: "calls", label: "Calls", align: "right", sortFirst: "desc",
+    render: (item) => (
+      <span className="audit-time">
+        {count(item.calls)}
+        <small>{callMix(item)}</small>
+      </span>
+    ),
+    sortValue: (item) => num(item.calls),
+    exportValue: (item) => num(item.calls),
+  };
+  const talkColumn: Column = {
+    key: "talk", label: "Talk time", align: "right", nowrap: true, sortFirst: "desc",
+    render: (item) => formatTalkDuration(item.talk_seconds),
+    sortValue: (item) => num(item.talk_seconds),
+    exportValue: (item) => formatTalkDuration(item.talk_seconds),
+  };
+  const statusText = (item: Item) => String(item.status || "Unknown");
   if (view === "Hosts")
     reportContent = table(
       "Host earnings and talk time",
       "Duration · earnings · calls · answer rate · rating",
-      hosts.length ? (
-        hosts.map((item) => (
-          <article key={String(item.phone)}>
-            <div>
-              <strong>{name(item)}</strong>
-              <small>{String(item.phone)}</small>
-            </div>
-            <b>{formatTalkDuration(item.talk_seconds)}</b>
-            <b>{rupees(item.earned_paise)}</b>
-            <span>
-              {Number(item.calls || 0)} calls · {Number(item.audio_calls || 0)}{" "}
-              audio · {Number(item.video_calls || 0)} video
-              <br />
-              {item.answer_rate == null ? "Answer rate not available" : `Answered ${Number(item.answer_rate)}%`}
-              {Number(item.missed_calls || 0) ? ` · ${Number(item.missed_calls)} missed` : ""}
-              {Number(item.avg_call_seconds || 0) ? ` · avg ${formatTalkDuration(Number(item.avg_call_seconds))}` : ""}
-              {item.rating_avg != null ? ` · ★ ${Number(item.rating_avg).toFixed(1)} (${Number(item.rating_count || 0)})` : ""}
-              {Number(item.poor_reports || 0) ? ` · ${Number(item.poor_reports)} poor-quality reports` : ""}
-            </span>
-          </article>
-        ))
-      ) : (
-        <p className="admin-empty">No Host activity matches this search.</p>
-      ),
+      <DataTable
+        rows={hosts}
+        rowKey={(item) => String(item.phone)}
+        columns={[
+          personColumn("Host"),
+          phoneExport,
+          {
+            key: "earned", label: "Earnings", align: "right", nowrap: true, sortFirst: "desc",
+            render: (item) => <strong>{rupees(item.earned_paise)}</strong>,
+            sortValue: (item) => num(item.earned_paise),
+            exportValue: (item) => num(item.earned_paise) / 100,
+          },
+          talkColumn,
+          callsColumn,
+          { key: "audio", label: "Audio calls", exportOnly: true, render: () => null, exportValue: (item) => num(item.audio_calls) },
+          { key: "video", label: "Video calls", exportOnly: true, render: () => null, exportValue: (item) => num(item.video_calls) },
+          {
+            key: "answer", label: "Answered", align: "right", hideBelow: "md", sortFirst: "desc",
+            render: (item) => (
+              <span className="audit-time">
+                {item.answer_rate == null ? "—" : `${num(item.answer_rate)}%`}
+                {num(item.missed_calls) > 0 && <small className="text-warning">{count(item.missed_calls)} missed</small>}
+              </span>
+            ),
+            sortValue: (item) => (item.answer_rate == null ? "" : num(item.answer_rate)),
+            exportValue: (item) => (item.answer_rate == null ? "" : num(item.answer_rate)),
+          },
+          { key: "missed", label: "Missed calls", exportOnly: true, render: () => null, exportValue: (item) => num(item.missed_calls) },
+          {
+            key: "avg", label: "Avg call", align: "right", nowrap: true, hideBelow: "lg", sortFirst: "desc",
+            render: (item) => (num(item.avg_call_seconds) ? formatTalkDuration(num(item.avg_call_seconds)) : "—"),
+            sortValue: (item) => num(item.avg_call_seconds),
+            exportValue: (item) => (num(item.avg_call_seconds) ? formatTalkDuration(num(item.avg_call_seconds)) : ""),
+          },
+          {
+            key: "rating", label: "Rating", align: "right", nowrap: true, hideBelow: "md", sortFirst: "desc",
+            render: (item) =>
+              item.rating_avg != null ? (
+                <span className="audit-time">
+                  ★ {num(item.rating_avg).toFixed(1)}
+                  <small>{count(item.rating_count)} ratings</small>
+                </span>
+              ) : (
+                <span className="text-muted">No ratings</span>
+              ),
+            sortValue: (item) => (item.rating_avg == null ? "" : num(item.rating_avg)),
+            exportValue: (item) => (item.rating_avg == null ? "" : num(item.rating_avg).toFixed(1)),
+          },
+          {
+            key: "poor", label: "Poor-quality reports", align: "right", hideBelow: "lg", sortFirst: "desc",
+            render: (item) => (num(item.poor_reports) ? <span className="text-danger">{count(item.poor_reports)}</span> : "—"),
+            sortValue: (item) => num(item.poor_reports),
+            exportValue: (item) => num(item.poor_reports),
+          },
+        ]}
+        filters={[
+          {
+            key: "flags", label: "All Hosts",
+            options: [
+              { value: "missed", label: "Missed calls" },
+              { value: "poor", label: "Poor-quality reports" },
+              { value: "unrated", label: "No ratings yet" },
+            ],
+            match: (item, value) =>
+              value === "missed" ? num(item.missed_calls) > 0 : value === "poor" ? num(item.poor_reports) > 0 : item.rating_avg == null,
+          },
+        ]}
+        searchText={(item) => [name(item), item.phone].join(" ")}
+        searchPlaceholder="Search Host name or phone"
+        defaultSort={{ key: "earned", dir: "desc" }}
+        noun={["Host", "Hosts"]}
+        exportName="performance-hosts"
+        rowClassName={(item) => (num(item.poor_reports) > 0 ? "is-attention" : undefined)}
+      />,
     );
   else if (view === "Users")
     reportContent = table(
       "User spend and talk time",
       "Actual duration · coins · call mix",
-      users.length ? (
-        users.map((item) => (
-          <article key={String(item.phone)}>
-            <div>
-              <strong>{name(item)}</strong>
-              <small>{String(item.phone)}</small>
-            </div>
-            <b>{formatTalkDuration(item.talk_seconds)}</b>
-            <b>{count(item.spent_coins)} coins</b>
-            <span>
-              {Number(item.calls || 0)} calls · {Number(item.audio_calls || 0)}{" "}
-              audio · {Number(item.video_calls || 0)} video
-            </span>
-          </article>
-        ))
-      ) : (
-        <p className="admin-empty">No user activity matches this search.</p>
-      ),
+      <DataTable
+        rows={users}
+        rowKey={(item) => String(item.phone)}
+        columns={[
+          personColumn("User"),
+          phoneExport,
+          {
+            key: "spent", label: "Coins spent", align: "right", nowrap: true, sortFirst: "desc",
+            render: (item) => <strong>{count(item.spent_coins)}</strong>,
+            sortValue: (item) => num(item.spent_coins),
+            exportValue: (item) => num(item.spent_coins),
+          },
+          talkColumn,
+          callsColumn,
+          { key: "audio", label: "Audio calls", exportOnly: true, render: () => null, exportValue: (item) => num(item.audio_calls) },
+          { key: "video", label: "Video calls", exportOnly: true, render: () => null, exportValue: (item) => num(item.video_calls) },
+        ]}
+        filters={[
+          {
+            key: "mix", label: "Any call type",
+            options: [
+              { value: "audio", label: "Made audio calls" },
+              { value: "video", label: "Made video calls" },
+            ],
+            match: (item, value) => num(value === "audio" ? item.audio_calls : item.video_calls) > 0,
+          },
+        ]}
+        searchText={(item) => [name(item), item.phone].join(" ")}
+        searchPlaceholder="Search user name or phone"
+        defaultSort={{ key: "spent", dir: "desc" }}
+        noun={["user", "users"]}
+        exportName="performance-users"
+      />,
     );
   else if (view === "Payments")
     reportContent = table(
       "Payment reconciliation",
       "Latest Cashfree orders in the selected period",
-      payments.length ? (
-        payments.map((item) => (
-          <article key={String(item.id)}>
-            <div>
-              <strong>{name(item)}</strong>
-              <small>
-                {String(item.phone || "No phone recorded")} ·{" "}
-                {formatDateTime(String(item.created_at || ""))}
-              </small>
-            </div>
-            <b>{Number(item.coins || 0)} coins</b>
-            <b>{rupees(item.amount_paise)}</b>
-            <span>
-              <em
-                className={`report-status ${String(item.status || "").toLowerCase()}`}
-              >
-                {String(item.status || "Unknown")}
-              </em>
-              {item.credited_at
-                ? " · Wallet credited"
-                : " · Wallet not credited"}
-            </span>
-          </article>
-        ))
-      ) : (
-        <p className="admin-empty">No payment orders match this search.</p>
-      ),
+      <DataTable
+        rows={payments}
+        rowKey={(item) => String(item.id)}
+        columns={[
+          personColumn("Member"),
+          phoneExport,
+          {
+            key: "amount", label: "Amount", align: "right", nowrap: true, sortFirst: "desc",
+            render: (item) => <strong>{rupees(item.amount_paise)}</strong>,
+            sortValue: (item) => num(item.amount_paise),
+            exportValue: (item) => num(item.amount_paise) / 100,
+          },
+          {
+            key: "coins", label: "Coins", align: "right", sortFirst: "desc",
+            render: (item) => count(item.coins),
+            sortValue: (item) => num(item.coins),
+            exportValue: (item) => num(item.coins),
+          },
+          {
+            key: "status", label: "Status",
+            render: (item) => <StatusPill status={statusText(item).toLowerCase()} label={statusText(item)} />,
+            sortValue: statusText,
+            exportValue: statusText,
+          },
+          {
+            key: "wallet", label: "Wallet", hideBelow: "md",
+            render: (item) => (item.credited_at ? <span className="text-success">Credited</span> : <span className="text-warning">Not credited</span>),
+            sortValue: (item) => (item.credited_at ? "Credited" : "Not credited"),
+            exportValue: (item) => (item.credited_at ? "Credited" : "Not credited"),
+          },
+          {
+            key: "date", label: "Date", nowrap: true, sortFirst: "desc",
+            render: (item) => formatDateTime(String(item.created_at || "")),
+            sortValue: (item) => String(item.created_at || ""),
+            exportValue: (item) => formatDateTime(String(item.created_at || "")),
+          },
+          { key: "order", label: "Order ID", exportOnly: true, render: () => null, exportValue: (item) => String(item.id || "") },
+        ]}
+        filters={[
+          { key: "status", label: "All statuses", options: optionsFrom(payments, statusText, (value) => value), match: (item, value) => statusText(item) === value },
+          {
+            key: "wallet", label: "Wallet: any",
+            options: [{ value: "yes", label: "Wallet credited" }, { value: "no", label: "Wallet not credited" }],
+            match: (item, value) => (value === "yes" ? Boolean(item.credited_at) : !item.credited_at),
+          },
+        ]}
+        dateFilter={{ label: "Any date", value: (item) => item.created_at }}
+        searchText={(item) => [name(item), item.phone, item.id, statusText(item)].join(" ")}
+        searchPlaceholder="Search name, phone or order"
+        defaultSort={{ key: "date", dir: "desc" }}
+        noun={["payment", "payments"]}
+        exportName="performance-payments"
+        rowClassName={(item) => (String(item.status || "").toLowerCase() === "captured" && !item.credited_at ? "is-danger" : undefined)}
+      />,
     );
   else if (view === "Safety")
     reportContent = table(
       "Safety report queue",
       "Reports submitted in the selected period",
-      reports.length ? (
-        reports.map((item) => (
-          <article key={String(item.id)}>
-            <div>
-              <strong>
-                {String(item.reported_user_name || "Unknown user")}
-              </strong>
-              <small>
-                Reported by {String(item.reporter_name || "Unknown")} ·{" "}
-                {formatDateTime(String(item.created_at || ""))}
-              </small>
-            </div>
-            <b>{String(item.reason || "No reason")}</b>
-            <b>
-              <em
-                className={`report-status ${String(item.status || "")
-                  .toLowerCase()
-                  .replaceAll(" ", "-")}`}
-              >
-                {String(item.status || "Unknown")}
-              </em>
-            </b>
-            <span>
-              {String(item.resolution_note || "No resolution note yet")}
-            </span>
-          </article>
-        ))
-      ) : (
-        <p className="admin-empty">No safety reports match this search.</p>
-      ),
+      <DataTable
+        rows={reports}
+        rowKey={(item) => String(item.id)}
+        columns={[
+          {
+            key: "reported", label: "Reported person", primary: true,
+            render: (item) => (
+              <span className="data-table__person">
+                <Avatar name={String(item.reported_user_name || "?")} size={34} />
+                <span>
+                  <strong>{String(item.reported_user_name || "Unknown user")}</strong>
+                  <small>{String(item.reason || "No reason")}</small>
+                </span>
+              </span>
+            ),
+            sortValue: (item) => String(item.reported_user_name || "").toLowerCase(),
+            exportValue: (item) => String(item.reported_user_name || ""),
+          },
+          { key: "reason", label: "Reason", exportOnly: true, render: () => null, exportValue: (item) => String(item.reason || "") },
+          {
+            key: "reporter", label: "Reported by", hideBelow: "md",
+            render: (item) => String(item.reporter_name || "Unknown"),
+            sortValue: (item) => String(item.reporter_name || "").toLowerCase(),
+            exportValue: (item) => String(item.reporter_name || ""),
+          },
+          {
+            key: "status", label: "Status",
+            render: (item) => <StatusPill status={statusText(item).toLowerCase().replaceAll(" ", "_")} label={statusText(item)} />,
+            sortValue: statusText,
+            exportValue: statusText,
+          },
+          {
+            key: "note", label: "Resolution note", hideBelow: "lg",
+            render: (item) => <span className="access-pages">{String(item.resolution_note || "—")}</span>,
+            exportValue: (item) => String(item.resolution_note || ""),
+          },
+          {
+            key: "date", label: "Reported", nowrap: true, sortFirst: "desc",
+            render: (item) => formatDateTime(String(item.created_at || "")),
+            sortValue: (item) => String(item.created_at || ""),
+            exportValue: (item) => formatDateTime(String(item.created_at || "")),
+          },
+        ]}
+        filters={[
+          { key: "status", label: "All statuses", options: optionsFrom(reports, statusText, (value) => value), match: (item, value) => statusText(item) === value },
+          { key: "reason", label: "All reasons", options: optionsFrom(reports, (item) => String(item.reason || ""), (value) => value), match: (item, value) => item.reason === value },
+        ]}
+        dateFilter={{ label: "Any date", value: (item) => item.created_at }}
+        searchText={(item) => [item.reported_user_name, item.reporter_name, item.reason, item.resolution_note, statusText(item)].join(" ")}
+        searchPlaceholder="Search name, reason or note"
+        defaultSort={{ key: "date", dir: "desc" }}
+        noun={["report", "reports"]}
+        exportName="performance-safety"
+        rowClassName={(item) => (["open", "under review"].includes(statusText(item).toLowerCase()) ? "is-attention" : undefined)}
+      />,
     );
   else
     reportContent = (
@@ -2615,34 +2725,12 @@ function PerformanceReports({ session }: { session: Session }) {
           <button
             key={tab}
             className={view === tab ? "active" : ""}
-            onClick={() => {
-              setView(tab);
-              setTableSearch("");
-            }}
+            onClick={() => setView(tab)}
           >
             {tab}
           </button>
         ))}
-        {view !== "Executive" && (
-          <button
-            className="report-export"
-            onClick={exportCurrent}
-            disabled={!data}
-          >
-            Export CSV
-          </button>
-        )}
       </nav>
-      {view !== "Executive" && (
-        <label className="report-table-search">
-          <span>⌕</span>
-          <input
-            value={tableSearch}
-            onChange={(event) => setTableSearch(event.target.value)}
-            placeholder={`Search ${view.toLowerCase()} report by name, phone, status or detail`}
-          />
-        </label>
-      )}
       {!data && !error ? (
         <section className="panel page-loader-panel">
           <PortalLoader label="Building live report" />
