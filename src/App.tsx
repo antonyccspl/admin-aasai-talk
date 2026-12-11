@@ -629,8 +629,28 @@ function Login() {
   const emailIsValid = /^\S+@\S+\.\S+$/.test(email);
   const emailError = emailTouched && !emailIsValid;
   return (
-    <div className="access-page">
-      <section className="access-card login-card">
+    <div className="login-page">
+      <aside className="login-showcase" aria-hidden="true">
+        <div className="login-showcase__brand">
+          <img src="/aasai-talk-favicon.jpg" alt="" className="brand-logo" />
+          <div>
+            <strong>Aasai Talk</strong>
+            <span>Admin portal</span>
+          </div>
+        </div>
+        <div className="login-showcase__copy">
+          <h2>Everything you need to run Aasai Talk, in one place.</h2>
+          <ul>
+            <li><Icon name="users" size={18} /> Hosts, members and their accounts</li>
+            <li><Icon name="coins" size={18} /> Payments, coin packs and Host payouts</li>
+            <li><Icon name="shield" size={18} /> Reports, support and account safety</li>
+            <li><Icon name="audit" size={18} /> Every change recorded in the audit log</li>
+          </ul>
+        </div>
+        <p className="login-showcase__foot">© {new Date().getFullYear()} Aasai Talk</p>
+      </aside>
+      <main className="login-main">
+      <section className="login-card">
         <div className="login-brand">
           <img src="/aasai-talk-favicon.jpg" alt="" className="brand-logo" />
           <div>
@@ -638,6 +658,7 @@ function Login() {
             <span>Secure admin portal</span>
           </div>
         </div>
+        <p className="eyebrow login-eyebrow">ADMIN SIGN IN</p>
         <h1>Welcome back</h1>
         <p className="login-intro">
           Sign in with the admin account created by your Super Admin.
@@ -719,9 +740,10 @@ function Login() {
           </p>
         )}
         <p className="login-footer">
-          Protected access · Actions are audit logged
+          <Icon name="shield" size={13} /> Protected access · Actions are audit logged
         </p>
       </section>
+      </main>
     </div>
   );
 }
@@ -1656,6 +1678,7 @@ function SpecialOffers({ session }: { session: Session }) {
   const [from, setFrom] = useState("");
   const [until, setUntil] = useState("");
   const [active, setActive] = useState(true);
+  const [offerOpen, setOfferOpen] = useState(false);
   const [standardEditorOpen, setStandardEditorOpen] = useState(false);
   const [editingStandard, setEditingStandard] =
     useState<Record<string, unknown> | null>(null);
@@ -1702,12 +1725,6 @@ function SpecialOffers({ session }: { session: Session }) {
     setStandardCoins("");
     setStandardPrice("");
     setStandardEditorOpen(true);
-    window.requestAnimationFrame(() =>
-      standardEditorRef.current?.scrollIntoView({
-        behavior: "smooth",
-        block: "center",
-      }),
-    );
   };
   const editStandard = (item: Record<string, unknown>) => {
     const priceValue = Number(item.price_paise || 0) / 100;
@@ -1718,12 +1735,6 @@ function SpecialOffers({ session }: { session: Session }) {
       String(Math.round(priceValue * STANDARD_COINS_PER_RUPEE)),
     );
     setStandardEditorOpen(true);
-    window.requestAnimationFrame(() =>
-      standardEditorRef.current?.scrollIntoView({
-        behavior: "smooth",
-        block: "center",
-      }),
-    );
   };
   const updateStandardPrice = (value: string) => {
     setStandardPrice(value);
@@ -1752,7 +1763,6 @@ function SpecialOffers({ session }: { session: Session }) {
     setFrom(toLocalInput(item.available_from));
     setUntil(toLocalInput(item.available_until));
     setActive(Boolean(item.active));
-    window.scrollTo({ top: 0, behavior: "smooth" });
   };
   const save = async (event: FormEvent) => {
     event.preventDefault();
@@ -1772,6 +1782,7 @@ function SpecialOffers({ session }: { session: Session }) {
       });
       await load();
       reset();
+      setOfferOpen(false);
       toast.success(editing ? "Special offer updated." : "Special offer created.");
     } catch (cause) {
       toast.error(
@@ -1849,283 +1860,252 @@ function SpecialOffers({ session }: { session: Session }) {
     }
   };
   const special = packs.filter((item) => item.is_special);
-  const regular = packs.filter((item) => !item.is_special);
+  const packState = (item: Record<string, unknown>) => {
+    if (!item.active) return "paused";
+    const now = Date.now();
+    if (item.available_from && Date.parse(String(item.available_from)) > now) return "scheduled";
+    if (item.available_until && Date.parse(String(item.available_until)) < now) return "ended";
+    return "live";
+  };
+  const stateLabel: Record<string, string> = { live: "Live", paused: "Paused", scheduled: "Scheduled", ended: "Ended" };
+  const totalCoins = (item: Record<string, unknown>) => Number(item.coins || 0) + Number(item.bonus_coins || 0);
+  const availability = (item: Record<string, unknown>) =>
+    !item.is_special
+      ? "Always"
+      : item.available_from || item.available_until
+        ? `${item.available_from ? formatDateTime(String(item.available_from)) : "Now"} to ${item.available_until ? formatDateTime(String(item.available_until)) : "no end date"}`
+        : "Always";
+  const openNewOffer = () => {
+    reset();
+    resetStandard();
+    setOfferOpen(true);
+  };
+  const columns: Column[] = [
+    {
+      key: "pack", label: "Pack", primary: true,
+      render: (item) => (
+        <span className="pack-cell">
+          <span className={`pack-cell__icon ${item.is_special ? "is-special" : ""}`}>
+            <Icon name="coins" size={15} />
+          </span>
+          <span>
+            <strong>
+              {count(item.coins)}
+              {Number(item.bonus_coins || 0) > 0 && <span className="pack-bonus"> + {count(item.bonus_coins)} bonus</span>} coins
+            </strong>
+            <small>{item.is_special ? String(item.special_label || "Special offer") : "Normal pack"}</small>
+          </span>
+        </span>
+      ),
+      sortValue: totalCoins,
+      exportValue: (item) => `${Number(item.coins || 0)} + ${Number(item.bonus_coins || 0)} coins`,
+    },
+    {
+      key: "type", label: "Type",
+      render: (item) => (item.is_special ? <span className="pill pill--info pill--soft">Special offer</span> : "Normal"),
+      sortValue: (item) => (item.is_special ? "Special" : "Normal"),
+      exportValue: (item) => (item.is_special ? "Special offer" : "Normal pack"),
+    },
+    {
+      key: "price", label: "Price", align: "right", nowrap: true,
+      render: (item) => <strong>{rupees(item.price_paise)}</strong>,
+      sortValue: (item) => Number(item.price_paise || 0),
+      exportValue: (item) => Number(item.price_paise || 0) / 100,
+    },
+    {
+      key: "rate", label: "Coins per ₹1", align: "right", hideBelow: "md",
+      render: (item) => {
+        const price = Number(item.price_paise || 0) / 100;
+        return price ? (totalCoins(item) / price).toFixed(2) : "—";
+      },
+      sortValue: (item) => totalCoins(item) / Math.max(1, Number(item.price_paise || 0)),
+    },
+    {
+      key: "when", label: "Available", hideBelow: "lg",
+      render: (item) => <span className="text-muted">{availability(item)}</span>,
+      exportValue: availability,
+    },
+    {
+      key: "status", label: "Status",
+      render: (item) => <StatusPill status={packState(item) === "live" ? "active" : packState(item) === "paused" ? "inactive" : "pending"} label={stateLabel[packState(item)]} />,
+      sortValue: (item) => stateLabel[packState(item)],
+      exportValue: (item) => stateLabel[packState(item)],
+    },
+  ];
+  const filters: Filter[] = [
+    {
+      key: "type", label: "All packs",
+      options: [{ value: "special", label: "Special offers" }, { value: "normal", label: "Normal packs" }],
+      match: (item, value) => (value === "special" ? item.is_special === true : !item.is_special),
+    },
+    {
+      key: "status", label: "All statuses",
+      options: Object.entries(stateLabel).map(([value, label]) => ({ value, label })),
+      match: (item, value) => packState(item) === value,
+    },
+  ];
   return (
     <div className="offer-manager">
-      <section className="panel offer-intro">
-        <div>
-          <p className="eyebrow">WALLET CATALOG</p>
-          <h2>Special offers</h2>
-          <p>
-            Create, schedule, edit, activate, or pause the offers shown in the
-            Aasai Talk wallet.
+      <section className="panel live-workspace">
+        <div className="workspace-heading">
+          <p className="workspace-heading__text">
+            The coin packs members see in the Aasai Talk wallet. Normal packs follow {STANDARD_COINS_PER_RUPEE} coins per ₹1; special offers can add bonus coins and run for set dates.
           </p>
-        </div>
-        <span className="offer-intro__count">
-          {special.filter((item) => item.active).length} live offer
-          {special.filter((item) => item.active).length === 1 ? "" : "s"}
-        </span>
-      </section>
-      <section className="panel offer-editor">
-        <div className="panel-heading">
-          <div>
-            <p className="eyebrow">{editing ? "EDIT OFFER" : "NEW OFFER"}</p>
-            <h2>{editing ? "Update special offer" : "Create special offer"}</h2>
-          </div>
-          {editing && (
-            <button
-              type="button"
-              className="outline-button"
-              onClick={reset}
-              disabled={saving}
-            >
-              Cancel edit
+          <div className="workspace-heading-actions">
+            <button className="btn btn--ghost btn--sm" onClick={() => void load()} disabled={loading || saving} aria-label="Refresh">
+              <Icon name="refresh" size={15} />
+              <span className="hide-sm">Refresh</span>
             </button>
-          )}
+            <button className="btn btn--ghost btn--sm" onClick={() => { reset(); setOfferOpen(false); addStandard(); }} disabled={saving}>
+              <Icon name="plus" size={15} /> Normal pack
+            </button>
+            <button className="btn btn--primary btn--sm" onClick={openNewOffer} disabled={saving}>
+              <Icon name="plus" size={15} /> Special offer
+            </button>
+          </div>
         </div>
-        <form onSubmit={(event) => void save(event)}>
-          <label>
-            <span>Offer label</span>
-            <input
-              value={label}
-              onChange={(event) => setLabel(event.target.value)}
-              maxLength={80}
-              required
-              disabled={saving}
-            />
-          </label>
-          <label>
-            <span>Base coins</span>
-            <input
-              value={coins}
-              onChange={(event) => setCoins(event.target.value)}
-              type="number"
-              min="1"
-              required
-              disabled={saving}
-            />
-          </label>
-          <label>
-            <span>Bonus coins</span>
-            <input
-              value={bonus}
-              onChange={(event) => setBonus(event.target.value)}
-              type="number"
-              min="0"
-              required
-              disabled={saving}
-            />
-          </label>
-          <label>
-            <span>Price (₹)</span>
-            <input
-              value={price}
-              onChange={(event) => setPrice(event.target.value)}
-              type="number"
-              min="0.01"
-              step="0.01"
-              required
-              disabled={saving}
-            />
-          </label>
-          <label>
-            <span>
-              Available from <small>Optional · your local time</small>
-            </span>
-            <input
-              value={from}
-              onChange={(event) => setFrom(event.target.value)}
-              type="datetime-local"
-              disabled={saving}
-            />
-          </label>
-          <label>
-            <span>
-              Available until <small>Optional</small>
-            </span>
-            <input
-              value={until}
-              onChange={(event) => setUntil(event.target.value)}
-              type="datetime-local"
-              min={from || undefined}
-              disabled={saving}
-            />
-          </label>
-          <label className="offer-active">
-            <input
-              checked={active}
-              onChange={(event) => setActive(event.target.checked)}
-              type="checkbox"
-              disabled={saving}
-            />
-            Publish when saved
-          </label>
-          <button className="primary-button" type="submit" disabled={saving}>
-            {saving ? "Saving…" : editing ? "Save offer" : "Create offer"}
-          </button>
-        </form>
+        {message && (
+          <p className="inline-alert" role="alert">
+            <Icon name="alert" size={16} /> {message}
+          </p>
+        )}
+        {loading && !packs.length ? (
+          <div className="page-loader-panel">
+            <PortalLoader label="Loading wallet packs" />
+          </div>
+        ) : (
+          <DataTable
+            rows={packs}
+            rowKey={(item) => String(item.id)}
+            columns={columns}
+            filters={filters}
+            searchText={(item) => [item.special_label, item.coins, item.bonus_coins, Number(item.price_paise || 0) / 100, item.is_special ? "special offer" : "normal pack"].join(" ")}
+            searchPlaceholder="Search label, coins or price"
+            defaultSort={{ key: "price", dir: "asc" }}
+            noun={["pack", "packs"]}
+            exportName="coin-packs"
+            actions={(item) => (
+              <div className="record-actions">
+                <button
+                  className="host-action host-action--primary"
+                  onClick={() => {
+                    if (item.is_special) {
+                      resetStandard();
+                      edit(item);
+                      setOfferOpen(true);
+                    } else {
+                      reset();
+                      setOfferOpen(false);
+                      editStandard(item);
+                    }
+                  }}
+                  disabled={saving}
+                >
+                  Edit
+                </button>
+                <button
+                  className={`host-action ${item.active ? "host-action--inactive" : "host-action--activate"}`}
+                  onClick={() => void toggle(item)}
+                  disabled={saving}
+                >
+                  {item.active ? "Pause" : "Activate"}
+                </button>
+              </div>
+            )}
+            summary={(rows) => [
+              { label: "Live special offers", value: count(special.filter((item) => packState(item) === "live").length), tone: "success" },
+              { label: "Active normal packs", value: count(packs.filter((item) => !item.is_special && item.active).length) },
+              { label: "Scheduled", value: count(rows.filter((item) => packState(item) === "scheduled").length), note: "Start later" },
+              { label: "Paused or ended", value: count(rows.filter((item) => ["paused", "ended"].includes(packState(item))).length), note: "Hidden from members" },
+            ]}
+          />
+        )}
       </section>
-      {loading ? (
-        <section className="panel page-loader-panel">
-          <PortalLoader label="Loading wallet offers" />
-        </section>
-      ) : (
-        <>
-          <section className="offer-grid">
-            {special.map((item) => (
-              <article className="panel offer-card" key={String(item.id)}>
-                <div>
-                  <StatusPill status={item.active ? "live" : "paused"} label={item.active ? "Live" : "Paused"} />
-                  <h3>{String(item.special_label || "Special offer")}</h3>
-                  <strong>
-                    {Number(item.coins || 0).toLocaleString("en-IN")} +{" "}
-                    {Number(item.bonus_coins || 0).toLocaleString("en-IN")}
-                  </strong>
-                  <span>coins · {rupees(item.price_paise)}</span>
-                </div>
-                <small>
-                  {item.available_from || item.available_until
-                    ? `${item.available_from ? formatDateTime(String(item.available_from)) : "Now"} to ${item.available_until ? formatDateTime(String(item.available_until)) : "No end date"}`
-                    : "Always available"}
-                </small>
-                <div>
-                  <button
-                    className="outline-button"
-                    onClick={() => edit(item)}
-                    disabled={saving}
-                  >
-                    Edit
-                  </button>
-                  <button
-                    className="outline-button"
-                    onClick={() => void toggle(item)}
-                    disabled={saving}
-                  >
-                    {item.active ? "Pause" : "Activate"}
-                  </button>
-                </div>
-              </article>
-            ))}
-            {!special.length && (
-              <p className="admin-empty">No special offers created yet.</p>
-            )}
-          </section>
-          <section className="panel regular-packs">
-            <div className="regular-packs-heading">
+      {offerOpen && (
+        <div className="drawer-backdrop" role="presentation" onMouseDown={() => { if (!saving) { reset(); setOfferOpen(false); } }}>
+          <section className="record-drawer" role="dialog" aria-modal="true" aria-label="Special offer" onMouseDown={(event) => event.stopPropagation()}>
+            <header>
               <div>
-                <p className="eyebrow">STANDARD COIN PACKS</p>
-                <h2>Normal wallet packs</h2>
+                <p className="eyebrow">{editing ? "EDIT SPECIAL OFFER" : "NEW SPECIAL OFFER"}</p>
+                <h2>{editing ? String(editing.special_label || "Special offer") : "Create special offer"}</h2>
               </div>
-              <button
-                type="button"
-                className="primary-button"
-                onClick={addStandard}
-                disabled={saving}
-              >
-                Add normal pack
-              </button>
-            </div>
-            {standardEditorOpen && (
-              <form
-                ref={standardEditorRef}
-                className="regular-pack-form"
-                onSubmit={(event) => void saveStandard(event)}
-              >
-                <div className="regular-pack-form-heading">
-                  <p className="eyebrow">
-                    {editingStandard ? "EDIT NORMAL PACK" : "NEW NORMAL PACK"}
-                  </p>
-                  <h3>
-                    {editingStandard ? "Update normal pack" : "Create normal pack"}
-                  </h3>
-                </div>
-                <label>
-                  <span>Coins</span>
-                  <input
-                    value={standardCoins}
-                    onChange={(event) => updateStandardCoins(event.target.value)}
-                    type="number"
-                    min="1"
-                    max="2147483647"
-                    step="1"
-                    required
-                    disabled={saving}
-                  />
-                </label>
-                <label>
-                  <span>Price (₹)</span>
-                  <input
-                    value={standardPrice}
-                    onChange={(event) => updateStandardPrice(event.target.value)}
-                    type="number"
-                    min="0.01"
-                    max="21474836.47"
-                    step="0.01"
-                    required
-                    disabled={saving}
-                  />
-                </label>
-                <p className="regular-pack-rate">
-                  Rate: {STANDARD_COINS_PER_RUPEE} coins per ₹1. Prices round
-                  to paise and coins to whole numbers. Existing packs load coins
-                  from their price; new packs are active by default, and edits
-                  preserve their current status.
-                </p>
-                <div className="regular-pack-form-actions">
-                  <button
-                    type="button"
-                    className="outline-button"
-                    onClick={resetStandard}
-                    disabled={saving}
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    className="primary-button"
-                    type="submit"
-                    disabled={saving}
-                  >
-                    {saving
-                      ? "Saving…"
-                      : editingStandard
-                        ? "Save pack"
-                        : "Create pack"}
-                  </button>
-                </div>
-              </form>
-            )}
-            {regular.map((item) => (
-              <div className="regular-pack-row" key={String(item.id)}>
-                <span className="regular-pack-row__name">
-                  <strong>{count(item.coins)} coins</strong>
-                  <span>{rupees(item.price_paise)}</span>
-                  <StatusPill status={item.active ? "active" : "inactive"} label={item.active ? "Active" : "Inactive"} />
-                </span>
-                <div className="regular-pack-actions">
-                  <button
-                    className="outline-button"
-                    onClick={() => editStandard(item)}
-                    disabled={saving}
-                  >
-                    Edit
-                  </button>
-                  <button
-                    className="outline-button"
-                    onClick={() => void toggle(item)}
-                    disabled={saving}
-                  >
-                    {item.active ? "Deactivate" : "Activate"}
-                  </button>
-                </div>
+              <button className="drawer-close" onClick={() => { reset(); setOfferOpen(false); }} aria-label="Close" disabled={saving}>×</button>
+            </header>
+            <form className="detail-card pack-form" onSubmit={(event) => void save(event)}>
+              <label className="auth-field pack-form__wide">
+                <span>Offer label</span>
+                <input value={label} onChange={(event) => setLabel(event.target.value)} maxLength={80} required disabled={saving} />
+              </label>
+              <label className="auth-field">
+                <span>Base coins</span>
+                <input value={coins} onChange={(event) => setCoins(event.target.value)} type="number" min="1" required disabled={saving} />
+              </label>
+              <label className="auth-field">
+                <span>Bonus coins</span>
+                <input value={bonus} onChange={(event) => setBonus(event.target.value)} type="number" min="0" required disabled={saving} />
+              </label>
+              <label className="auth-field">
+                <span>Price (₹)</span>
+                <input value={price} onChange={(event) => setPrice(event.target.value)} type="number" min="0.01" step="0.01" required disabled={saving} />
+              </label>
+              <div className="pack-form__preview">
+                <span>Members get</span>
+                <strong>{count(Number(coins || 0) + Number(bonus || 0))} coins</strong>
+                <small>{Number(price) > 0 ? `${((Number(coins || 0) + Number(bonus || 0)) / Number(price)).toFixed(2)} coins per ₹1` : "Enter a price"}</small>
               </div>
-            ))}
+              <label className="auth-field">
+                <span>Available from <small>Optional · your local time</small></span>
+                <input value={from} onChange={(event) => setFrom(event.target.value)} type="datetime-local" disabled={saving} />
+              </label>
+              <label className="auth-field">
+                <span>Available until <small>Optional</small></span>
+                <input value={until} onChange={(event) => setUntil(event.target.value)} type="datetime-local" min={from || undefined} disabled={saving} />
+              </label>
+              <label className="payout-confirm-check pack-form__wide">
+                <input checked={active} onChange={(event) => setActive(event.target.checked)} type="checkbox" disabled={saving} />
+                Publish when saved
+              </label>
+              <div className="record-actions pack-form__wide">
+                <button type="button" onClick={() => { reset(); setOfferOpen(false); }} disabled={saving}>Cancel</button>
+                <button className="host-action host-action--primary" type="submit" disabled={saving}>
+                  {saving ? "Saving…" : editing ? "Save offer" : "Create offer"}
+                </button>
+              </div>
+            </form>
           </section>
-        </>
+        </div>
       )}
-      {message && (
-        <p className="inline-alert" role="alert">
-          <Icon name="alert" size={16} /> {message}
-        </p>
+      {standardEditorOpen && (
+        <div className="drawer-backdrop" role="presentation" onMouseDown={() => { if (!saving) resetStandard(); }}>
+          <section className="record-drawer" role="dialog" aria-modal="true" aria-label="Normal pack" onMouseDown={(event) => event.stopPropagation()}>
+            <header>
+              <div>
+                <p className="eyebrow">{editingStandard ? "EDIT NORMAL PACK" : "NEW NORMAL PACK"}</p>
+                <h2>{editingStandard ? `${count(editingStandard.coins)} coins` : "Create normal pack"}</h2>
+              </div>
+              <button className="drawer-close" onClick={resetStandard} aria-label="Close" disabled={saving}>×</button>
+            </header>
+            <form ref={standardEditorRef} className="detail-card pack-form" onSubmit={(event) => void saveStandard(event)}>
+              <label className="auth-field">
+                <span>Coins</span>
+                <input value={standardCoins} onChange={(event) => updateStandardCoins(event.target.value)} type="number" min="1" max="2147483647" step="1" required disabled={saving} />
+              </label>
+              <label className="auth-field">
+                <span>Price (₹)</span>
+                <input value={standardPrice} onChange={(event) => updateStandardPrice(event.target.value)} type="number" min="0.01" max="21474836.47" step="0.01" required disabled={saving} />
+              </label>
+              <p className="regular-pack-rate pack-form__wide">
+                Rate: {STANDARD_COINS_PER_RUPEE} coins per ₹1. Change either box and the other updates. Prices round to paise and coins to whole numbers. New packs are active by default; edits keep the current status.
+              </p>
+              <div className="record-actions pack-form__wide">
+                <button type="button" onClick={resetStandard} disabled={saving}>Cancel</button>
+                <button className="host-action host-action--primary" type="submit" disabled={saving}>
+                  {saving ? "Saving…" : editingStandard ? "Save pack" : "Create pack"}
+                </button>
+              </div>
+            </form>
+          </section>
+        </div>
       )}
     </div>
   );

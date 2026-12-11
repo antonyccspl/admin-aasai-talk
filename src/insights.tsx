@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Session } from "@supabase/supabase-js";
 import { adminRequest, clockDuration, formatDateTime } from "./lib/api";
 import { Avatar, Icon, StatusPill, count, relativeTime, rupees } from "./ui";
+import { DataTable, indiaDay, optionsFrom, type Column, type Filter } from "./data-table";
 
 type Row = Record<string, unknown>;
 
@@ -473,10 +474,6 @@ function show(value: unknown) {
   if (typeof value === "object") return JSON.stringify(value);
   return String(value);
 }
-function csvCell(value: unknown) {
-  const text = show(value);
-  return /[",\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
-}
 
 function AuditChanges({ before, after }: { before: unknown; after: unknown }) {
   const a = before && typeof before === "object" ? (before as Row) : {};
@@ -508,166 +505,181 @@ function AuditChanges({ before, after }: { before: unknown; after: unknown }) {
   );
 }
 
+function changedFields(row: Row) {
+  const a = row.before_state && typeof row.before_state === "object" ? (row.before_state as Row) : {};
+  const b = row.after_state && typeof row.after_state === "object" ? (row.after_state as Row) : {};
+  return [...new Set([...Object.keys(a), ...Object.keys(b)])].filter((key) => show(a[key]) !== show(b[key]));
+}
+function adminOf(row: Row) {
+  return String(row.admin_email || row.admin_user_id || "Unknown admin");
+}
+const isDanger = (action: unknown) => /delete|archiv|reject|remove|revoke|refund|move/.test(String(action || ""));
+
 export function AuditLogPage({ session }: { session: Session }) {
-  const [filters, setFilters] = useState({ filter_action: "", filter_entity: "", filter_admin: "", from_date: "", to_date: "" });
-  const [text, setText] = useState("");
-  const [data, setData] = useState<{ items: Row[]; filters?: { actions: string[]; entities: string[]; admins: { id: string; email: string }[] } } | null>(null);
+  const [items, setItems] = useState<Row[]>([]);
   const [error, setError] = useState("");
-  const [loading, setLoading] = useState(false);
-  const [open, setOpen] = useState<string | null>(null);
-  const [shown, setShown] = useState(50);
+  const [loading, setLoading] = useState(true);
+  const [updated, setUpdated] = useState<Date | null>(null);
+  const [open, setOpen] = useState<Row | null>(null);
   const load = useCallback(() => {
     setLoading(true);
-    adminRequest(session, "list_audit_logs", filters)
+    adminRequest(session, "list_audit_logs", {})
       .then((reply) => {
-        setData(reply as typeof data);
+        setItems((reply.items as Row[]) || []);
         setError("");
-        setShown(50);
+        setUpdated(new Date());
       })
       .catch((cause: Error) => setError(cause.message))
       .finally(() => setLoading(false));
-  }, [session, filters]);
+  }, [session]);
   useEffect(() => {
     load();
   }, [load]);
-  const items = useMemo(() => {
-    const needle = text.trim().toLowerCase();
-    const rows = data?.items || [];
-    if (!needle) return rows;
-    return rows.filter((row) =>
-      [row.action, row.entity_type, row.entity_id, row.admin_email, JSON.stringify(row.before_state), JSON.stringify(row.after_state)]
-        .join(" ")
-        .toLowerCase()
-        .includes(needle),
-    );
-  }, [data, text]);
-  const set = (key: keyof typeof filters) => (event: { target: { value: string } }) =>
-    setFilters((current) => ({ ...current, [key]: event.target.value }));
-  const anyFilter = Object.values(filters).some(Boolean) || text;
-  const exportCsv = () => {
-    const header = ["Time (IST)", "Admin", "Action", "Record type", "Record", "Before", "After"];
-    const lines = items.map((row) =>
-      [formatDateTime(String(row.created_at)), row.admin_email || row.admin_user_id, humanize(row.action), row.entity_type, row.entity_id, row.before_state, row.after_state].map(csvCell).join(","),
-    );
-    const blob = new Blob([[header.join(","), ...lines].join("\n")], { type: "text/csv" });
-    const link = document.createElement("a");
-    link.href = URL.createObjectURL(blob);
-    link.download = `aasai-talk-audit-log-${new Date().toISOString().slice(0, 10)}.csv`;
-    link.click();
-    URL.revokeObjectURL(link.href);
-  };
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (event: KeyboardEvent) => event.key === "Escape" && setOpen(null);
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open]);
+  const columns: Column[] = [
+    {
+      key: "action", label: "Action", primary: true,
+      render: (row) => (
+        <span className="audit-cell">
+          <span className={`audit-cell__icon ${isDanger(row.action) ? "is-danger" : ""}`}>
+            <Icon name="shield" size={14} />
+          </span>
+          <strong>{humanize(row.action)}</strong>
+        </span>
+      ),
+      sortValue: (row) => humanize(row.action),
+      exportValue: (row) => humanize(row.action),
+    },
+    {
+      key: "record", label: "Record",
+      render: (row) => (
+        <span className="audit-record">
+          {humanize(row.entity_type)}
+          <code>{String(row.entity_id || "—")}</code>
+        </span>
+      ),
+      sortValue: (row) => humanize(row.entity_type),
+      exportValue: (row) => `${humanize(row.entity_type)} ${String(row.entity_id || "")}`.trim(),
+    },
+    {
+      key: "admin", label: "Admin", hideBelow: "md",
+      render: (row) => adminOf(row),
+      sortValue: (row) => adminOf(row).toLowerCase(),
+      exportValue: adminOf,
+    },
+    {
+      key: "changes", label: "Changes", hideBelow: "lg",
+      render: (row) => {
+        const fields = changedFields(row);
+        return fields.length ? (
+          <span className="audit-fields" title={fields.map(humanize).join(", ")}>
+            {fields.slice(0, 2).map(humanize).join(", ")}
+            {fields.length > 2 && <b> +{fields.length - 2}</b>}
+          </span>
+        ) : (
+          <span className="text-muted">—</span>
+        );
+      },
+      sortValue: (row) => changedFields(row).length,
+    },
+    { key: "before", label: "Before", exportOnly: true, render: () => null, exportValue: (row) => show(row.before_state) },
+    { key: "after", label: "After", exportOnly: true, render: () => null, exportValue: (row) => show(row.after_state) },
+    {
+      key: "time", label: "Time", nowrap: true, sortFirst: "desc",
+      render: (row) => (
+        <span className="audit-time">
+          {formatDateTime(String(row.created_at))}
+          <small>{relativeTime(row.created_at)}</small>
+        </span>
+      ),
+      sortValue: (row) => String(row.created_at || ""),
+      exportValue: (row) => formatDateTime(String(row.created_at)),
+    },
+  ];
+  const filters: Filter[] = [
+    { key: "action", label: "All actions", options: optionsFrom(items, (row) => String(row.action || ""), humanize), match: (row, value) => row.action === value },
+    { key: "entity", label: "All record types", options: optionsFrom(items, (row) => String(row.entity_type || ""), humanize), match: (row, value) => row.entity_type === value },
+    { key: "admin", label: "All admins", options: optionsFrom(items, adminOf, (value) => value), match: (row, value) => adminOf(row) === value },
+  ];
   return (
+    <>
     <section className="panel live-workspace audit-log">
       <div className="workspace-heading">
         <p className="workspace-heading__text">
-          Every change made in this portal, newest first. Open an entry to see exactly what changed.
+          Every change made in this portal, newest first. Open an entry to see exactly what changed. The latest 1,000 entries are loaded.
         </p>
         <div className="workspace-heading-actions">
-          <button className="btn btn--ghost btn--sm" onClick={load} disabled={loading}>
-            <Icon name="refresh" size={15} /> Refresh
-          </button>
-          <button className="btn btn--ghost btn--sm" onClick={exportCsv} disabled={!items.length}>
-            <Icon name="download" size={15} /> Export CSV
+          <small aria-live="polite" className="updated-at">
+            {loading ? "Loading…" : updated ? `Updated ${updated.toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" })}` : ""}
+          </small>
+          <button className="btn btn--ghost btn--sm" onClick={load} disabled={loading} aria-label="Refresh">
+            <Icon name="refresh" size={15} />
+            <span className="hide-sm">Refresh</span>
           </button>
         </div>
-      </div>
-      <div className="workspace-tools">
-        <label className="tool-search">
-          <Icon name="search" size={16} />
-          <input value={text} onChange={(event) => setText(event.target.value)} placeholder="Search action, record, admin or value" />
-        </label>
-        <select value={filters.filter_action} onChange={set("filter_action")} aria-label="Action">
-          <option value="">All actions</option>
-          {(data?.filters?.actions || []).map((value) => (
-            <option key={value} value={value}>{humanize(value)}</option>
-          ))}
-        </select>
-        <select value={filters.filter_entity} onChange={set("filter_entity")} aria-label="Record type">
-          <option value="">All record types</option>
-          {(data?.filters?.entities || []).map((value) => (
-            <option key={value} value={value}>{humanize(value)}</option>
-          ))}
-        </select>
-        <select value={filters.filter_admin} onChange={set("filter_admin")} aria-label="Admin">
-          <option value="">All admins</option>
-          {(data?.filters?.admins || []).map((value) => (
-            <option key={value.id} value={value.id}>{value.email}</option>
-          ))}
-        </select>
-        <label className="date-filter">
-          From <input type="date" value={filters.from_date} onChange={set("from_date")} />
-        </label>
-        <label className="date-filter">
-          To <input type="date" value={filters.to_date} onChange={set("to_date")} />
-        </label>
-        {anyFilter && (
-          <button
-            className="text-button"
-            onClick={() => {
-              setFilters({ filter_action: "", filter_entity: "", filter_admin: "", from_date: "", to_date: "" });
-              setText("");
-            }}
-          >
-            Clear filters
-          </button>
-        )}
-        <span className="record-count">{loading ? "Loading…" : `${count(items.length)} entries`}</span>
       </div>
       {error && (
         <p className="inline-alert">
           <Icon name="alert" size={16} /> {error}
         </p>
       )}
-      {!loading && !items.length ? (
-        <div className="admin-empty">
-          <Icon name="audit" size={26} />
-          <strong>No audit entries match</strong>
-          <span>Try a wider date range or clear the filters.</span>
-        </div>
+      {loading && !items.length ? (
+        <p className="admin-empty">Loading audit log…</p>
       ) : (
-        <div className="audit-list">
-          {items.slice(0, shown).map((row) => {
-            const id = String(row.id);
-            const isOpen = open === id;
-            return (
-              <div key={id} className={`audit-entry ${isOpen ? "is-open" : ""}`}>
-                <button className="audit-entry__summary" aria-expanded={isOpen} onClick={() => setOpen(isOpen ? null : id)}>
-                  <span className="audit-entry__icon">
-                    <Icon name="shield" size={15} />
-                  </span>
-                  <span className="audit-entry__text">
-                    <strong>{humanize(row.action)}</strong>
-                    <small>
-                      {humanize(row.entity_type)} · <code>{String(row.entity_id || "—")}</code>
-                    </small>
-                  </span>
-                  <span className="audit-entry__who">
-                    <strong>{String(row.admin_email || "Unknown admin")}</strong>
-                    <small title={formatDateTime(String(row.created_at))}>{formatDateTime(String(row.created_at))}</small>
-                  </span>
-                  <Icon name="chevron" size={16} />
-                </button>
-                {isOpen && (
-                  <div className="audit-entry__detail">
-                    <AuditChanges before={row.before_state} after={row.after_state} />
-                  </div>
-                )}
-              </div>
-            );
-          })}
-        </div>
-      )}
-      {items.length > shown && (
-        <div className="list-pagination">
-          <span>
-            Showing {count(shown)} of {count(items.length)}
-          </span>
-          <button className="btn btn--ghost btn--sm" onClick={() => setShown((value) => value + 50)}>
-            Show 50 more
-          </button>
-        </div>
+        <DataTable
+          rows={items}
+          rowKey={(row) => String(row.id)}
+          columns={columns}
+          filters={filters}
+          dateFilter={{ label: "Any date", value: (row) => row.created_at }}
+          searchText={(row) => [row.action, humanize(row.action), row.entity_type, row.entity_id, adminOf(row), JSON.stringify(row.before_state), JSON.stringify(row.after_state)].join(" ")}
+          searchPlaceholder="Search action, record, admin or value"
+          defaultSort={{ key: "time", dir: "desc" }}
+          onOpen={setOpen}
+          noun={["entry", "entries"]}
+          exportName="audit-log"
+          rowClassName={(row) => (isDanger(row.action) ? "is-attention" : undefined)}
+          summary={(rows) => {
+            const today = indiaDay(new Date().toISOString());
+            const todayCount = rows.filter((row) => indiaDay(row.created_at) === today).length;
+            return [
+              { label: "Entries", value: count(rows.length), note: `of ${count(items.length)} loaded` },
+              { label: "Today", value: count(todayCount) },
+              { label: "Admins", value: count(new Set(rows.map(adminOf)).size), note: "who made changes" },
+              { label: "Sensitive actions", value: count(rows.filter((row) => isDanger(row.action)).length), note: "Deletes, rejections, refunds, phone moves", tone: "warning" },
+            ];
+          }}
+        />
       )}
     </section>
+      {open && (
+        <div className="drawer-backdrop" role="presentation" onMouseDown={() => setOpen(null)}>
+          <section className="record-drawer" role="dialog" aria-modal="true" aria-label="Audit entry" onMouseDown={(event) => event.stopPropagation()}>
+            <header>
+              <div>
+                <p className="eyebrow">AUDIT ENTRY</p>
+                <h2>{humanize(open.action)}</h2>
+                <small className="text-muted">{formatDateTime(String(open.created_at))} · {adminOf(open)}</small>
+              </div>
+              <button className="drawer-close" onClick={() => setOpen(null)} aria-label="Close">×</button>
+            </header>
+            <div className="detail-card">
+              <dl className="audit-meta">
+                <div><dt>Record type</dt><dd>{humanize(open.entity_type)}</dd></div>
+                <div><dt>Record</dt><dd><code>{String(open.entity_id || "—")}</code></dd></div>
+                <div><dt>Admin</dt><dd>{adminOf(open)}</dd></div>
+              </dl>
+              <AuditChanges before={open.before_state} after={open.after_state} />
+            </div>
+          </section>
+        </div>
+      )}
+    </>
   );
 }
 

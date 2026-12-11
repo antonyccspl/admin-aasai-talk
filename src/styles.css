@@ -715,13 +715,74 @@ p.admin-empty { display: block; }
 }
 .access-card h1 { font-size: 26px; font-weight: 780; letter-spacing: -0.02em; }
 .access-card > p { color: var(--muted); }
+
+.login-page { min-height: 100vh; display: grid; grid-template-columns: minmax(380px, 0.95fr) minmax(0, 1.05fr); background: var(--bg); }
+.login-showcase {
+  position: relative; overflow: hidden;
+  display: flex; flex-direction: column; justify-content: space-between; gap: 40px;
+  padding: 40px 48px; color: #efe8fb;
+  background:
+    radial-gradient(520px 420px at 0% 0%, rgba(226, 55, 68, 0.38), transparent 65%),
+    radial-gradient(560px 460px at 100% 100%, rgba(122, 90, 248, 0.42), transparent 65%),
+    linear-gradient(160deg, var(--plum-3) 0%, var(--plum) 45%, var(--plum-2) 100%);
+}
+.login-showcase::after {
+  content: ""; position: absolute; inset: 0; pointer-events: none;
+  background-image: radial-gradient(rgba(255, 255, 255, 0.08) 1px, transparent 1px);
+  background-size: 22px 22px; mask-image: linear-gradient(180deg, transparent, #000 40%, transparent);
+}
+.login-showcase > * { position: relative; z-index: 1; }
+.login-showcase__brand { display: flex; align-items: center; gap: 12px; }
+.login-showcase__brand .brand-logo { width: 44px; height: 44px; border-radius: 12px; }
+.login-showcase__brand strong { display: block; font-size: 18px; font-weight: 780; color: #fff; }
+.login-showcase__brand span { font-size: 13px; color: #c9bde3; }
+.login-showcase__copy { display: grid; gap: 26px; max-width: 460px; }
+.login-showcase__copy h2 { font-size: clamp(26px, 2.6vw, 36px); line-height: 1.15; font-weight: 780; letter-spacing: -0.02em; color: #fff; }
+.login-showcase__copy ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+.login-showcase__copy li {
+  display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-radius: 12px;
+  background: rgba(255, 255, 255, 0.06); border: 1px solid rgba(255, 255, 255, 0.1); font-weight: 560;
+}
+.login-showcase__copy li .icon { color: #ffb3ba; }
+.login-showcase__foot { font-size: 12px; color: #a99cc4; }
+.login-main {
+  display: grid; place-items: center; padding: 32px 24px;
+  background:
+    radial-gradient(700px 420px at 100% 0%, rgba(122, 90, 248, 0.1), transparent 60%),
+    radial-gradient(600px 380px at 0% 100%, rgba(226, 55, 68, 0.08), transparent 60%);
+}
+.login-card {
+  display: grid; gap: 12px; width: min(420px, 100%);
+  padding: 36px 34px; border-radius: 22px; background: var(--surface);
+  border: 1px solid var(--border); box-shadow: var(--shadow-lg);
+}
+.login-card h1 { font-size: 28px; font-weight: 800; letter-spacing: -0.02em; }
+.login-card .login-brand { display: none; }
+.login-eyebrow { color: var(--brand); }
 .login-brand { display: flex; align-items: center; gap: 12px; margin-bottom: 8px; }
 .login-brand span { display: block; font-weight: 650; }
 .login-intro { color: var(--muted); }
-.login-card form { display: grid; gap: 14px; margin-top: 6px; }
+.login-card form { display: grid; gap: 14px; margin-top: 8px; }
+.login-card .auth-field input { min-height: 46px; }
 .password-help { color: var(--faint); font-size: 12.5px; }
-.access-button { width: 100%; min-height: 44px; }
-.login-footer { text-align: center; color: var(--faint); font-size: 12px; }
+.access-button { width: 100%; min-height: 46px; font-size: 15px; }
+.login-footer { display: flex; align-items: center; justify-content: center; gap: 6px; color: var(--faint); font-size: 12px; margin-top: 4px; }
+@media (max-width: 900px) {
+  .login-page { grid-template-columns: 1fr; }
+  .login-showcase { display: none; }
+  .login-main {
+    min-height: 100vh;
+    background:
+      radial-gradient(900px 480px at 15% -10%, rgba(226, 55, 68, 0.16), transparent 60%),
+      radial-gradient(800px 520px at 100% 110%, rgba(122, 90, 248, 0.18), transparent 60%),
+      var(--bg);
+  }
+  .login-card .login-brand { display: flex; }
+}
+@media (max-width: 480px) {
+  .login-main { padding: 16px; }
+  .login-card { padding: 26px 20px; border-radius: 18px; }
+}
 
 /* ---------- Admin access ---------- */
 .admin-access-stack { display: grid; gap: 18px; }
@@ -1229,3 +1290,41 @@ p.admin-empty { display: block; }
   .data-table tbody tr.is-danger { box-shadow: inset 3px 0 0 var(--danger); }
   .data-table__stack--end { justify-items: start; }
 }
+
+/* ---------- Coin packs & audit log tables ---------- */
+.text-muted { color: var(--muted); }
+.pack-cell, .audit-cell { display: inline-flex; align-items: center; gap: 10px; }
+.pack-cell > span:last-child { display: grid; }
+.pack-cell small { color: var(--muted); font-size: 12px; }
+.pack-cell__icon, .audit-cell__icon {
+  display: grid; place-items: center; width: 30px; height: 30px; border-radius: 9px; flex-shrink: 0;
+  background: var(--surface-3); color: var(--muted);
+}
+.pack-cell__icon.is-special { background: var(--brand-soft); color: var(--brand); }
+.pack-bonus { color: var(--success); font-weight: 650; }
+.audit-cell__icon { background: var(--violet-soft); color: var(--violet); }
+.audit-cell__icon.is-danger { background: var(--danger-soft); color: var(--danger); }
+.audit-record { display: grid; gap: 2px; }
+.audit-record code, .audit-meta code {
+  font-family: var(--mono); font-size: 11.5px; color: var(--muted);
+  overflow-wrap: anywhere; word-break: break-all;
+}
+.audit-time { display: grid; }
+.audit-time small { color: var(--faint); font-size: 12px; }
+.audit-fields { color: var(--muted); }
+.audit-fields b { color: var(--violet); font-weight: 650; }
+.audit-meta { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px; margin: 0 0 16px; }
+.audit-meta div { padding: 10px 12px; border-radius: var(--radius-sm); background: var(--surface-2); border: 1px solid var(--border); }
+.audit-meta dt { font-size: 11.5px; color: var(--faint); font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; }
+.audit-meta dd { margin: 2px 0 0; font-weight: 600; }
+.pack-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; align-content: start; align-items: start; }
+.pack-form__wide { grid-column: 1 / -1; }
+.pack-form .record-actions { justify-content: flex-end; }
+.pack-form__preview {
+  display: grid; align-content: center; padding: 10px 14px; border-radius: var(--radius-sm);
+  background: var(--success-soft); color: var(--success);
+}
+.pack-form__preview span { font-size: 12px; font-weight: 600; }
+.pack-form__preview strong { font-size: 18px; }
+.pack-form__preview small { font-size: 12px; color: var(--muted); }
+@media (max-width: 560px) { .pack-form { grid-template-columns: 1fr; } }
