@@ -3834,7 +3834,7 @@ function LiveWorkspace({
       return (
         <div className="record-actions">
           {status === "pending" ? (
-            <button
+            <button className="host-action host-action--primary"
               onClick={() => setPayoutAction({ item, mode: "review" })}
               disabled={disabled}
             >
@@ -3843,7 +3843,7 @@ function LiveWorkspace({
           ) : (
             <span className="action-complete">In review</span>
           )}
-          <button
+          <button className="host-action host-action--reject"
             onClick={() => setPayoutAction({ item, mode: "reject" })}
             disabled={disabled}
           >
@@ -3855,19 +3855,19 @@ function LiveWorkspace({
     if (section === "Users") {
       const status = String(item.account_status || "active");
       const editMember = canCreateHost && !item.is_host ? (
-        <button onClick={() => setMemberEditTarget(item)} disabled={disabled}>
+        <button className="host-action host-action--primary" onClick={() => setMemberEditTarget(item)} disabled={disabled}>
           Edit details
         </button>
       ) : null;
       const movePhone = canCreateHost ? (
-        <button onClick={() => { setSelected(null); setPhoneMoveTarget(item); }} disabled={disabled}>
+        <button className="host-action host-action--info" onClick={() => { setSelected(null); setPhoneMoveTarget(item); }} disabled={disabled}>
           Change phone number
         </button>
       ) : null;
       if (status === "archived")
         return (
           <div className="record-actions">
-            <button
+            <button className="host-action host-action--restore"
               onClick={() =>
                 void act("set_user_status", item, {
                   phone: item.phone,
@@ -3885,7 +3885,7 @@ function LiveWorkspace({
           <div className="record-actions">
             {editMember}
             {movePhone}
-            <button
+            <button className="host-action host-action--activate"
               onClick={() =>
                 void act("set_user_status", item, {
                   phone: item.phone,
@@ -3896,7 +3896,7 @@ function LiveWorkspace({
             >
               Activate user
             </button>
-            <button
+            <button className="host-action host-action--delete"
               onClick={() =>
                 void confirmAct(
                   {
@@ -3921,7 +3921,7 @@ function LiveWorkspace({
         <div className="record-actions">
           {editMember}
           {movePhone}
-          <button
+          <button className="host-action host-action--inactive"
             onClick={() =>
               void confirmAct(
                 {
@@ -3940,7 +3940,7 @@ function LiveWorkspace({
           >
             Make inactive
           </button>
-          <button
+          <button className="host-action host-action--delete"
             onClick={() =>
               void confirmAct(
                 {
@@ -4027,7 +4027,7 @@ function LiveWorkspace({
       return (
         <div className="record-actions">
           {status === "pending" && (
-            <button onClick={() => review("processing")} disabled={disabled}>
+            <button className="host-action host-action--primary" onClick={() => review("processing")} disabled={disabled}>
               Start review
             </button>
           )}
@@ -4036,7 +4036,7 @@ function LiveWorkspace({
               Complete deletion
             </button>
           )}
-          <button onClick={() => review("cancelled")} disabled={disabled}>
+          <button className="host-action host-action--reject" onClick={() => review("cancelled")} disabled={disabled}>
             Cancel request
           </button>
         </div>
@@ -4071,7 +4071,7 @@ function LiveWorkspace({
       return (
         <div className="record-actions">
           {status !== "Under review" && (
-            <button
+            <button className="host-action host-action--primary"
               onClick={() =>
                 void act("review_safety", item, { id, status: "Under review" })
               }
@@ -4080,10 +4080,10 @@ function LiveWorkspace({
               Review
             </button>
           )}
-          <button onClick={() => close("Resolved")} disabled={disabled}>
+          <button className="host-action host-action--online" onClick={() => close("Resolved")} disabled={disabled}>
             Resolve
           </button>
-          <button onClick={() => close("Rejected")} disabled={disabled}>
+          <button className="host-action host-action--reject" onClick={() => close("Rejected")} disabled={disabled}>
             Reject
           </button>
         </div>
@@ -4101,7 +4101,7 @@ function LiveWorkspace({
       return (
         <div className="record-actions">
           {status === "open" && (
-            <button
+            <button className="host-action host-action--primary"
               onClick={() =>
                 void act(
                   "review_support_ticket",
@@ -4115,10 +4115,10 @@ function LiveWorkspace({
               Start review
             </button>
           )}
-          <button onClick={() => compose(false)} disabled={disabled}>
+          <button className="host-action host-action--info" onClick={() => compose(false)} disabled={disabled}>
             Reply
           </button>
-          <button onClick={() => compose(true)} disabled={disabled}>
+          <button className="host-action host-action--online" onClick={() => compose(true)} disabled={disabled}>
             Resolve
           </button>
         </div>
@@ -4157,7 +4157,7 @@ function LiveWorkspace({
       if (!canCreateHost || spent <= 0 || !finished) return null;
       return (
         <div className="record-actions">
-          <button disabled={disabled} onClick={() => { setSelected(null); setRefundTarget(item); }}>
+          <button className="host-action host-action--inactive" disabled={disabled} onClick={() => { setSelected(null); setRefundTarget(item); }}>
             Refund coins
           </button>
         </div>
@@ -4171,7 +4171,7 @@ function LiveWorkspace({
     if (section === "Hosts" && account?.status === "pending_verification")
       return (
         <div className="record-actions">
-          <button
+          <button className="host-action host-action--approve"
             disabled={disabled}
             onClick={() =>
               void confirmAct(
@@ -4189,7 +4189,7 @@ function LiveWorkspace({
           >
             Verify {method}
           </button>
-          <button
+          <button className="host-action host-action--reject"
             disabled={disabled}
             onClick={() =>
               void confirmAct(
@@ -4220,7 +4220,7 @@ function LiveWorkspace({
     )
       return (
         <div className="record-actions">
-          <button
+          <button className="host-action host-action--approve"
             disabled={disabled}
             onClick={() =>
               void confirmAct(
@@ -4246,13 +4246,13 @@ function LiveWorkspace({
     )
       return (
         <div className="record-actions">
-          <button
+          <button className="host-action host-action--approve"
             disabled={disabled}
             onClick={() => setPayoutAction({ item, mode: "complete" })}
           >
             Confirm payment sent
           </button>
-          <button
+          <button className="host-action host-action--reject"
             disabled={disabled}
             onClick={() => setPayoutAction({ item, mode: "failed" })}
           >
@@ -4263,7 +4263,7 @@ function LiveWorkspace({
     if (section === "Reports")
       return (
         <div className="record-actions">
-          <button
+          <button className="host-action"
             disabled={disabled}
             onClick={() => {
               setNoteTarget(item);

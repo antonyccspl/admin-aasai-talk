@@ -182,6 +182,9 @@ input[aria-invalid="true"] { border-color: var(--danger); }
 .record-actions .host-action--inactive:hover:not(:disabled) { background: var(--warning-soft) !important; }
 .record-actions .host-action--offline { color: var(--muted); }
 .record-actions .host-action--online { color: var(--success); border-color: #b9e4cf; }
+.record-actions .host-action--online:hover:not(:disabled) { background: var(--success-soft, #e7f6ee) !important; }
+.record-actions .host-action--info { color: #1d5fbf; border-color: #c4d8f5; }
+.record-actions .host-action--info:hover:not(:disabled) { background: #eaf2fd !important; }
 .action-complete {
   display: inline-flex; align-items: center; min-height: 32px; padding: 0 4px;
   color: var(--muted); font-size: 13px; font-weight: 600;
