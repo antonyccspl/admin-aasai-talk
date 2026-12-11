@@ -404,6 +404,16 @@ function App() {
             <span>Admin portal</span>
           </div>
           <button
+            className="brand-collapse"
+            onClick={() => setCollapsed((value) => !value)}
+            aria-label={collapsed ? "Expand menu" : "Collapse menu"}
+            aria-pressed={collapsed}
+            data-tip={collapsed ? "Expand menu" : "Collapse menu"}
+            title={collapsed ? undefined : "Collapse menu  ["}
+          >
+            <Icon name="sidebar" size={16} />
+          </button>
+          <button
             className="sidebar-close"
             aria-label="Close navigation"
             onClick={() => setNavigationOpen(false)}
@@ -440,18 +450,6 @@ function App() {
           })}
         </nav>
         <div className="sidebar-bottom">
-          <button
-            className="sidebar-toggle"
-            onClick={() => setCollapsed((value) => !value)}
-            aria-label={collapsed ? "Expand menu" : "Collapse menu"}
-            aria-pressed={collapsed}
-            title={collapsed ? "Expand menu  [" : "Collapse menu  ["}
-            data-tip={collapsed ? "Expand menu" : "Collapse menu"}
-          >
-            <Icon name="sidebar" size={17} />
-            <span>Collapse menu</span>
-            <kbd>[</kbd>
-          </button>
           <button
             className="sidebar-toggle"
             data-tip={alertsOn ? "Alerts on" : "Turn on alerts"}
