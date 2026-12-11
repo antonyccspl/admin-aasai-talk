@@ -139,6 +139,7 @@ function App() {
   useEffect(() => {
     window.localStorage.setItem("aasai-admin-sidebar", collapsed ? "collapsed" : "expanded");
   }, [collapsed]);
+  const [tip, setTip] = useState<{ text: string; top: number; left: number } | null>(null);
   const [badges, setBadges] = useState<Partial<Record<Section, number>>>({});
   // Desktop alerts for new pending work while the portal is open.
   const [alertsOn, setAlertsOn] = useState(
@@ -369,6 +370,15 @@ function App() {
     setSection(next);
     setNavigationOpen(false);
   };
+  // Labels for the icon-only menu. Drawn outside the sidebar so the sidebar
+  // can still scroll on short screens.
+  const showTip = (target: EventTarget) => {
+    if (!collapsed || !(target instanceof Element)) return;
+    const item = target.closest<HTMLElement>("[data-tip]");
+    if (!item) return setTip(null);
+    const box = item.getBoundingClientRect();
+    setTip({ text: item.dataset.tip || "", top: box.top + box.height / 2, left: box.right + 12 });
+  };
   return (
     <main
       className={`admin-shell ${navigationOpen ? "navigation-open" : ""} ${collapsed ? "sidebar-collapsed" : ""}`}
@@ -378,7 +388,14 @@ function App() {
         aria-label="Close navigation"
         onClick={() => setNavigationOpen(false)}
       />
-      <aside className="sidebar">
+      <aside
+        className="sidebar"
+        onMouseOver={(event) => showTip(event.target)}
+        onFocus={(event) => showTip(event.target)}
+        onMouseLeave={() => setTip(null)}
+        onBlur={() => setTip(null)}
+        onScroll={() => setTip(null)}
+      >
         <div className="brand">
           <img src="/aasai-talk-favicon.jpg" alt="" className="brand-logo" />
           <div>
@@ -406,7 +423,6 @@ function App() {
                     className={`nav-item ${section === item.name ? "selected" : ""}`}
                     aria-current={section === item.name ? "page" : undefined}
                     onClick={() => go(item.name)}
-                    title={collapsed ? item.name : undefined}
                     data-tip={item.name}
                   >
                     <Icon name={item.icon} />
@@ -451,6 +467,11 @@ function App() {
           </div>
         </div>
       </aside>
+      {collapsed && tip && (
+        <div className="sidebar-tip" role="tooltip" style={{ top: tip.top, left: tip.left }}>
+          {tip.text}
+        </div>
+      )}
       <section className="content">
         <header className="topbar">
           <button
