@@ -614,134 +614,164 @@ function Login() {
   const [emailTouched, setEmailTouched] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [message, setMessage] = useState("");
+  const [failed, setFailed] = useState(false);
   const [action, setAction] = useState<"sign-in" | null>(null);
   const busy = action !== null;
-  const signIn = async () => {
-    setAction("sign-in");
-    setMessage("");
-    const result = await supabase.auth.signInWithPassword({ email, password });
-    setAction(null);
-    setMessage(result.error ? result.error.message : "Signed in successfully.");
-  };
-  const passwordIsValid = password.length >= 8;
   const emailIsValid = /^\S+@\S+\.\S+$/.test(email);
   const emailError = emailTouched && !emailIsValid;
+  const signIn = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    // Chrome fills saved details without telling the page, so read the
+    // fields themselves rather than relying on typed state.
+    const form = new FormData(event.currentTarget);
+    const typedEmail = String(form.get("email") || "").trim();
+    const typedPassword = String(form.get("password") || "");
+    setEmail(typedEmail);
+    setPassword(typedPassword);
+    setEmailTouched(true);
+    if (!/^\S+@\S+\.\S+$/.test(typedEmail)) return;
+    if (typedPassword.length < 8) {
+      setFailed(true);
+      setMessage("Enter your password (at least 8 characters).");
+      return;
+    }
+    setAction("sign-in");
+    setMessage("");
+    setFailed(false);
+    const result = await supabase.auth.signInWithPassword({ email: typedEmail, password: typedPassword });
+    setAction(null);
+    setFailed(Boolean(result.error));
+    setMessage(result.error ? result.error.message : "Signed in successfully.");
+  };
   return (
-    <div className="login-page">
-      <aside className="login-showcase" aria-hidden="true">
-        <div className="login-showcase__brand">
-          <img src="/aasai-talk-favicon.jpg" alt="" className="brand-logo" />
-          <div>
-            <strong>Aasai Talk</strong>
-            <span>Admin portal</span>
-          </div>
-        </div>
-        <div className="login-showcase__copy">
-          <h2>Everything you need to run Aasai Talk, in one place.</h2>
-          <ul>
-            <li><Icon name="users" size={18} /> Hosts, members and their accounts</li>
-            <li><Icon name="coins" size={18} /> Payments, coin packs and Host payouts</li>
-            <li><Icon name="shield" size={18} /> Reports, support and account safety</li>
-            <li><Icon name="audit" size={18} /> Every change recorded in the audit log</li>
-          </ul>
-        </div>
-        <p className="login-showcase__foot">© {new Date().getFullYear()} Aasai Talk</p>
-      </aside>
-      <main className="login-main">
-      <section className="login-card">
-        <div className="login-brand">
-          <img src="/aasai-talk-favicon.jpg" alt="" className="brand-logo" />
-          <div>
-            <p className="eyebrow">AASAI TALK</p>
-            <span>Secure admin portal</span>
-          </div>
-        </div>
-        <p className="eyebrow login-eyebrow">ADMIN SIGN IN</p>
-        <h1>Welcome back</h1>
-        <p className="login-intro">
-          Sign in with the admin account created by your Super Admin.
-        </p>
-        <form
-          autoComplete="off"
-          onSubmit={(event) => {
-            event.preventDefault();
-            setEmailTouched(true);
-            if (emailIsValid) void signIn();
-          }}
-        >
-          <label className="auth-field">
-            <span>Admin email</span>
-            <input
-              value={email}
-              onChange={(event) => setEmail(event.target.value.trimStart())}
-              onBlur={() => setEmailTouched(true)}
-              placeholder="name@example.com"
-              type="email"
-              inputMode="email"
-              autoComplete="off"
-              aria-invalid={emailError}
-              required
-              disabled={busy}
-            />
-            {emailError && (
-              <small className="field-error">
-                Enter a valid email address.
-              </small>
-            )}
-          </label>
-          <label className="auth-field">
-            <span>Password</span>
-            <span className="password-control">
-              <input
-                value={password}
-                onChange={(event) => setPassword(event.target.value)}
-                placeholder="Enter your password"
-                type={showPassword ? "text" : "password"}
-                autoComplete="off"
-                minLength={8}
-                required
-                disabled={busy}
-              />
-              <button
-                type="button"
-                onClick={() => setShowPassword((visible) => !visible)}
-                aria-label={showPassword ? "Hide password" : "Show password"}
-                aria-pressed={showPassword}
-                disabled={busy}
-              >
-                {showPassword ? <EyeOffIcon /> : <EyeIcon />}
-              </button>
+    <div className="signin">
+      <div className="signin__aurora" aria-hidden="true">
+        <span />
+        <span />
+        <span />
+      </div>
+      <div className="signin__grid" aria-hidden="true" />
+      <div className="signin__layout">
+        <section className="signin__intro">
+          <div className="signin__brand">
+            <span className="signin__logo">
+              <img src="/aasai-talk-favicon.jpg" alt="" />
             </span>
-          </label>
-          <p className="password-help">
-            Your access is based on the role and pages assigned by the Super
-            Admin.
+            <div>
+              <strong>Aasai Talk</strong>
+              <span>Admin portal</span>
+            </div>
+          </div>
+          <h1>
+            Run <span className="signin__gradient">Aasai Talk</span>
+            <br />
+            with confidence.
+          </h1>
+          <p className="signin__lead">
+            Hosts, members, money and safety, in one secure place for the Aasai Talk team.
           </p>
-          <button
-            className="primary-button access-button"
-            type="submit"
-            disabled={busy || !emailIsValid || !passwordIsValid}
-          >
-            {action === "sign-in" ? (
-              <>
-                <span className="button-loader" aria-hidden="true" />
-                Logging in…
-              </>
-            ) : (
-              "Login"
+          <ul className="signin__features">
+            <li>
+              <span className="signin__badge signin__badge--rose"><Icon name="users" size={18} /></span>
+              <div><strong>People</strong><small>Hosts, members and accounts</small></div>
+            </li>
+            <li>
+              <span className="signin__badge signin__badge--gold"><Icon name="wallet" size={18} /></span>
+              <div><strong>Money</strong><small>Payments, coin packs and payouts</small></div>
+            </li>
+            <li>
+              <span className="signin__badge signin__badge--violet"><Icon name="shield" size={18} /></span>
+              <div><strong>Safety</strong><small>Reports, support and deletions</small></div>
+            </li>
+            <li>
+              <span className="signin__badge signin__badge--mint"><Icon name="audit" size={18} /></span>
+              <div><strong>Audit log</strong><small>Every change is recorded</small></div>
+            </li>
+          </ul>
+        </section>
+        <main className="signin__panel">
+          <section className="signin__card" aria-labelledby="signin-title">
+            <div className="signin__card-brand">
+              <span className="signin__logo signin__logo--small">
+                <img src="/aasai-talk-favicon.jpg" alt="" />
+              </span>
+              <span>Aasai Talk Admin</span>
+            </div>
+            <span className="signin__chip">
+              <span className="signin__chip-dot" /> Secure admin sign in
+            </span>
+            <h2 id="signin-title">Welcome back</h2>
+            <p className="signin__hint">Sign in with the admin account your Super Admin created for you.</p>
+            <form autoComplete="on" onSubmit={(event) => void signIn(event)} noValidate>
+              <label className="signin__field">
+                <span>Email</span>
+                <span className={`signin__input ${emailError ? "is-invalid" : ""}`}>
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16v12H4z" /><path d="m4 7 8 6 8-6" /></svg>
+                  <input
+                    name="email"
+                    value={email}
+                    onChange={(event) => setEmail(event.target.value.trimStart())}
+                    onBlur={() => setEmailTouched(true)}
+                    placeholder="name@example.com"
+                    type="email"
+                    inputMode="email"
+                    autoComplete="username"
+                    aria-invalid={emailError}
+                    disabled={busy}
+                  />
+                </span>
+                {emailError && <small className="signin__error">Enter a valid email address.</small>}
+              </label>
+              <label className="signin__field">
+                <span>Password</span>
+                <span className="signin__input">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10" width="14" height="10" rx="2" /><path d="M8 10V7a4 4 0 0 1 8 0v3" /></svg>
+                  <input
+                    name="password"
+                    value={password}
+                    onChange={(event) => setPassword(event.target.value)}
+                    placeholder="Your password"
+                    type={showPassword ? "text" : "password"}
+                    autoComplete="current-password"
+                    disabled={busy}
+                  />
+                  <button
+                    type="button"
+                    className="signin__eye"
+                    onClick={() => setShowPassword((visible) => !visible)}
+                    aria-label={showPassword ? "Hide password" : "Show password"}
+                    aria-pressed={showPassword}
+                    disabled={busy}
+                  >
+                    {showPassword ? <EyeOffIcon /> : <EyeIcon />}
+                  </button>
+                </span>
+              </label>
+              <button className="signin__submit" type="submit" disabled={busy}>
+                {action === "sign-in" ? (
+                  <>
+                    <span className="button-loader" aria-hidden="true" />
+                    Signing in…
+                  </>
+                ) : (
+                  <>
+                    Sign in
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14" /><path d="m13 6 6 6-6 6" /></svg>
+                  </>
+                )}
+              </button>
+            </form>
+            {message && (
+              <p className={`signin__message ${failed ? "is-error" : "is-ok"}`} role="status" aria-live="polite">
+                {message}
+              </p>
             )}
-          </button>
-        </form>
-        {message && (
-          <p className="login-message" role="status" aria-live="polite">
-            {message}
-          </p>
-        )}
-        <p className="login-footer">
-          <Icon name="shield" size={13} /> Protected access · Actions are audit logged
-        </p>
-      </section>
-      </main>
+            <p className="signin__foot">
+              <Icon name="shield" size={13} /> Your role decides which pages you can open. Every action is audit logged.
+            </p>
+          </section>
+        </main>
+      </div>
     </div>
   );
 }
