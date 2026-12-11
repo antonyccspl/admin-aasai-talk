@@ -11,6 +11,7 @@ import type { Session } from "@supabase/supabase-js";
 import { supabase, supabaseConfigured } from "./lib/supabase";
 import { adminRequest, formatDateTime, formatTalkDuration } from "./lib/api";
 import { AppHealthPanel, AppUpdatesPanel, AuditLogPage, LiveCallsPanel, MemberActivity, TrendsPanel } from "./insights";
+import { PaymentsTable } from "./payments-table";
 import "./styles.css";
 import {
   Avatar,
@@ -4526,6 +4527,7 @@ function LiveWorkspace({
               <Icon name="refresh" size={15} />
               <span className="hide-sm">Refresh</span>
             </button>
+            {section !== "Payments" && (
             <button
               className="btn btn--ghost btn--sm"
               onClick={() => exportRows()}
@@ -4534,6 +4536,7 @@ function LiveWorkspace({
               <Icon name="download" size={15} />
               <span className="hide-sm">{section === "Call history" ? "Export loaded" : "Export CSV"}</span>
             </button>
+            )}
             {section === "Hosts" && canCreateHost && (
               <button
                 className="btn btn--primary btn--sm"
@@ -4545,6 +4548,7 @@ function LiveWorkspace({
             )}
           </div>
         </div>
+        {section !== "Payments" && (
         <div className="workspace-tools">
           <label className="tool-search">
             <Icon name="search" size={16} />
@@ -4645,6 +4649,7 @@ function LiveWorkspace({
               : `${count(filteredRows.length)} ${filteredRows.length === 1 ? "record" : "records"}`}
           </small>
         </div>
+        )}
         {error && (
           <p className="inline-alert" role="alert">
             <Icon name="alert" size={16} /> {error}
@@ -4772,6 +4777,9 @@ function LiveWorkspace({
               </div>
             );
           })()}
+          {section === "Payments" ? (
+            <PaymentsTable items={items} statusOf={paymentStatus} onOpen={setSelected} />
+          ) : (
           <div className="live-list">
             {rows.map((item) => {
               const rowStatus = String(item.status || item.account_status || "active");
@@ -4824,25 +4832,18 @@ function LiveWorkspace({
                     <span className="record-row__body">
                       <span className="member-title-line">
                         <strong>{title(item)}</strong>
-                        {section !== "Payments" && (
-                          <StatusPill
-                            status={overdue ? "overdue" : rowStatus}
-                            label={
-                              overdue
-                                ? "Overdue"
-                                : section === "Users" && rowStatus === "archived"
-                                  ? "Deleted"
-                                  : section === "Hosts" && rowStatus === "new"
-                                    ? item.is_new ? "New today" : "Not a Host yet"
-                                    : statusLabel(rowStatus)
-                            }
-                          />
-                        )}
-                        {section === "Payments" && (
-                          <span className={`pill pill--${paymentStatus(item).tone === "failed" ? "danger" : paymentStatus(item).tone}`}>
-                            {paymentStatus(item).label}
-                          </span>
-                        )}
+                        <StatusPill
+                          status={overdue ? "overdue" : rowStatus}
+                          label={
+                            overdue
+                              ? "Overdue"
+                              : section === "Users" && rowStatus === "archived"
+                                ? "Deleted"
+                                : section === "Hosts" && rowStatus === "new"
+                                  ? item.is_new ? "New today" : "Not a Host yet"
+                                  : statusLabel(rowStatus)
+                          }
+                        />
                         {(section === "Hosts" || section === "Users") && duplicatesOf(item).length > 0 && (
                           <span
                             className="pill pill--warning pill--soft"
@@ -4870,8 +4871,7 @@ function LiveWorkspace({
                           )}
                       </span>
                       <span className="record-row__meta">
-                        {section === "Payments" ||
-                        section === "Call history" ||
+                        {section === "Call history" ||
                         section === "Support"
                           ? detail(item)
                           : section === "Payouts"
@@ -4912,9 +4912,10 @@ function LiveWorkspace({
               </div>
             )}
           </div>
+          )}
           </>
         )}
-        {!loading &&
+        {!loading && section !== "Payments" &&
           (pages > 1 || (section === "Call history" && callHistoryHasMore)) && (
           <div className="list-pagination">
             <button
